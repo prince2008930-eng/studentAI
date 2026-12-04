@@ -1,0 +1,2090 @@
+import { useState, useEffect } from 'react'
+import './App.css'
+
+const STORAGE_KEY = 'studentai_tasks_v1'
+const ADDITIONAL_STORAGE_KEY = 'studentai_additional_tasks_v1'
+
+const navigation = [
+  { name: 'Dashboard', icon: '▦' },
+  { name: 'Daily Tasks', icon: '✓' },
+  { name: 'AI Assistant', icon: '✧' },
+  { name: 'Study Centre', icon: '▤' },
+  { name: 'Progress', icon: '▥' },
+  { name: 'Calculator', icon: '＝' },
+]
+
+function getTodayString() {
+  const today = new Date()
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+}
+
+function loadTasks(storageKey, fallback = []) {
+  try {
+    const saved = localStorage.getItem(storageKey)
+
+    if (saved !== null) {
+      const parsed = JSON.parse(saved)
+      if (Array.isArray(parsed)) return parsed
+    }
+  } catch (error) {
+    console.error('Could not load tasks:', error)
+  }
+
+  return fallback
+}
+
+function getInitialTasks() {
+  return loadTasks(STORAGE_KEY, [
+    { id: 1, title: 'Complete Mathematics homework', done: false, date: getTodayString() },
+    { id: 2, title: 'Read Physics chapter 2', done: true, date: getTodayString() },
+    { id: 3, title: 'Revise Chemistry notes', done: false, date: getTodayString() },
+  ])
+}
+
+const CALC_FUNCS = ['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'log', 'ln', 'sqrt']
+const CALC_OP_MAP = { '−': '-', '×': '*', '÷': '/' }
+
+function calcTokenize(source) {
+  const tokens = []
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === ' ') { i += 1; continue }
+    if (/[0-9.]/.test(ch)) {
+      let j = i
+      while (j < source.length && /[0-9.]/.test(source[j])) j += 1
+      const text = source.slice(i, j)
+      if (!/^\d*\.?\d*$/.test(text) || text === '.') throw new Error('number')
+      tokens.push({ type: 'num', value: parseFloat(text) })
+      i = j
+    } else if (/[a-z]/.test(ch)) {
+      let j = i
+      while (j < source.length && /[a-z]/.test(source[j])) j += 1
+      const name = source.slice(i, j)
+      if (name === 'e') tokens.push({ type: 'num', value: Math.E })
+      else if (CALC_FUNCS.includes(name)) tokens.push({ type: 'fn', value: name })
+      else throw new Error('name')
+      i = j
+    } else if (ch === 'π') {
+      tokens.push({ type: 'num', value: Math.PI })
+      i += 1
+    } else if (ch === '√') {
+      tokens.push({ type: 'fn', value: 'sqrt' })
+      i += 1
+    } else if ('+−-×÷*/^%!()'.includes(ch)) {
+      tokens.push({ type: 'op', value: CALC_OP_MAP[ch] || ch })
+      i += 1
+    } else {
+      throw new Error('character')
+    }
+  }
+  return tokens
+}
+
+function calcEvaluate(source, angle) {
+  let open = 0
+  for (const ch of source) {
+    if (ch === '(') open += 1
+    else if (ch === ')') open -= 1
+  }
+  if (open < 0) throw new Error('parenthesis')
+  const tokens = calcTokenize(source + ')'.repeat(open))
+  if (tokens.length === 0) throw new Error('empty')
+
+  let pos = 0
+  const peek = () => tokens[pos]
+  const isOp = value => peek() && peek().type === 'op' && peek().value === value
+  const toRad = value => (angle === 'deg' ? (value * Math.PI) / 180 : value)
+  const fromRad = value => (angle === 'deg' ? (value * 180) / Math.PI : value)
+  const clean = value => (Math.abs(value) < 1e-14 ? 0 : value)
+  const startsOperand = () => {
+    const token = peek()
+    return !!token && (token.type === 'num' || token.type === 'fn' || (token.type === 'op' && token.value === '('))
+  }
+  const expectClose = () => {
+    if (!isOp(')')) throw new Error('parenthesis')
+    pos += 1
+  }
+
+  function applyFunction(name, a) {
+    switch (name) {
+      case 'sin': return clean(Math.sin(toRad(a)))
+      case 'cos': return clean(Math.cos(toRad(a)))
+      case 'tan':
+        if (Math.abs(Math.cos(toRad(a))) < 1e-12) throw new Error('tan')
+        return clean(Math.tan(toRad(a)))
+      case 'asin':
+        if (Math.abs(a) > 1) throw new Error('domain')
+        return fromRad(Math.asin(a))
+      case 'acos':
+        if (Math.abs(a) > 1) throw new Error('domain')
+        return fromRad(Math.acos(a))
+      case 'atan': return fromRad(Math.atan(a))
+      case 'log':
+        if (a <= 0) throw new Error('domain')
+        return Math.log10(a)
+      case 'ln':
+        if (a <= 0) throw new Error('domain')
+        return Math.log(a)
+      case 'sqrt':
+        if (a < 0) throw new Error('domain')
+        return Math.sqrt(a)
+      default: throw new Error('function')
+    }
+  }
+
+  function parseExpr() {
+    let value = parseTerm()
+    while (isOp('+') || isOp('-')) {
+      const op = tokens[pos].value
+      pos += 1
+      const right = parseTerm()
+      value = op === '+' ? value + right : value - right
+    }
+    return value
+  }
+
+  function parseTerm() {
+    let value = parseUnary()
+    while (true) {
+      if (isOp('*') || isOp('/')) {
+        const op = tokens[pos].value
+        pos += 1
+        const right = parseUnary()
+        value = op === '*' ? value * right : value / right
+      } else if (startsOperand()) {
+        value *= parseUnary()
+      } else {
+        break
+      }
+    }
+    return value
+  }
+
+  function parseUnary() {
+    if (isOp('-')) { pos += 1; return -parseUnary() }
+    if (isOp('+')) { pos += 1; return parseUnary() }
+    return parsePower()
+  }
+
+  function parsePower() {
+    const base = parsePostfix()
+    if (isOp('^')) {
+      pos += 1
+      return Math.pow(base, parseUnary())
+    }
+    return base
+  }
+
+  function parsePostfix() {
+    let value = parsePrimary()
+    while (isOp('%') || isOp('!')) {
+      const op = tokens[pos].value
+      pos += 1
+      if (op === '%') {
+        value /= 100
+      } else {
+        if (!Number.isInteger(value) || value < 0 || value > 170) throw new Error('factorial')
+        let factorial = 1
+        for (let k = 2; k <= value; k += 1) factorial *= k
+        value = factorial
+      }
+    }
+    return value
+  }
+
+  function parsePrimary() {
+    const token = tokens[pos]
+    if (!token) throw new Error('unexpected end')
+    pos += 1
+    if (token.type === 'num') return token.value
+    if (token.type === 'fn') {
+      let arg
+      if (isOp('(')) {
+        pos += 1
+        arg = parseExpr()
+        expectClose()
+      } else {
+        arg = parsePostfix()
+      }
+      return applyFunction(token.value, arg)
+    }
+    if (token.type === 'op' && token.value === '(') {
+      const value = parseExpr()
+      expectClose()
+      return value
+    }
+    throw new Error('syntax')
+  }
+
+  const result = parseExpr()
+  if (pos !== tokens.length) throw new Error('syntax')
+  if (!Number.isFinite(result)) throw new Error('math')
+  return result
+}
+
+function calcFormat(value) {
+  const rounded = Number(Number(value).toPrecision(12))
+  const safe = Object.is(rounded, -0) ? 0 : rounded
+  const abs = Math.abs(safe)
+  if (abs !== 0 && (abs >= 1e15 || abs < 1e-9)) {
+    const [mantissa, exponent] = safe.toExponential(6).split('e')
+    return `${Number(mantissa)}×10^${Number(exponent)}`
+  }
+  return String(safe)
+}
+
+const CALC_SCI_KEYS = [
+  { label: 'sin', value: 'sin(', kind: 'fn' }, { label: 'cos', value: 'cos(', kind: 'fn' }, { label: 'tan', value: 'tan(', kind: 'fn' }, { label: '(', value: '(', kind: 'open' }, { label: ')', value: ')', kind: 'close' },
+  { label: 'sin⁻¹', value: 'asin(', kind: 'fn' }, { label: 'cos⁻¹', value: 'acos(', kind: 'fn' }, { label: 'tan⁻¹', value: 'atan(', kind: 'fn' }, { label: 'π', value: 'π', kind: 'fn' }, { label: 'e', value: 'e', kind: 'fn' },
+  { label: 'log', value: 'log(', kind: 'fn' }, { label: 'ln', value: 'ln(', kind: 'fn' }, { label: '√', value: '√(', kind: 'fn' }, { label: 'x²', value: '^2', kind: 'postop' }, { label: 'xʸ', value: '^', kind: 'binop' },
+  { label: 'x!', value: '!', kind: 'postop' }, { label: 'x⁻¹', value: '^(-1)', kind: 'postop' }, { label: '10ˣ', value: '10^(', kind: 'fn' }, { label: 'eˣ', value: 'e^(', kind: 'fn' }, { label: 'ANS', action: 'ans' },
+]
+
+const CALC_PAD_KEYS = [
+  { label: 'AC', action: 'clear', style: 'clear' }, { label: '⌫', action: 'back', style: 'clear' }, { label: '%', value: '%', kind: 'postop', style: 'op' }, { label: '÷', value: '÷', kind: 'binop', style: 'op' },
+  { label: '7', value: '7', kind: 'digit' }, { label: '8', value: '8', kind: 'digit' }, { label: '9', value: '9', kind: 'digit' }, { label: '×', value: '×', kind: 'binop', style: 'op' },
+  { label: '4', value: '4', kind: 'digit' }, { label: '5', value: '5', kind: 'digit' }, { label: '6', value: '6', kind: 'digit' }, { label: '−', value: '−', kind: 'binop', style: 'op' },
+  { label: '1', value: '1', kind: 'digit' }, { label: '2', value: '2', kind: 'digit' }, { label: '3', value: '3', kind: 'digit' }, { label: '+', value: '+', kind: 'binop', style: 'op' },
+  { label: '0', value: '0', kind: 'digit', style: 'wide' }, { label: '.', value: '.', kind: 'digit' }, { label: '=', action: 'equals', style: 'equals' },
+]
+
+function App() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [activePage, setActivePage] = useState('Dashboard')
+  const [selectedDate, setSelectedDate] = useState(getTodayString)
+
+  // Normal Daily Tasks
+  const [tasks, setTasks] = useState(getInitialTasks)
+  const [newTask, setNewTask] = useState('')
+  const [taskDrafts, setTaskDrafts] = useState([])
+  const [newTaskSubject, setNewTaskSubject] = useState('')
+  const [taskDate, setTaskDate] = useState(getTodayString)
+  const [selectedTaskDates, setSelectedTaskDates] = useState([])
+  const [taskCalendarOpen, setTaskCalendarOpen] = useState(false)
+  const [taskCalendarMonth, setTaskCalendarMonth] = useState(() => new Date())
+  const [showTaskForm, setShowTaskForm] = useState(false)
+  const [expandedTaskGroups, setExpandedTaskGroups] = useState({})
+  const [openTaskMenu, setOpenTaskMenu] = useState(null)
+  const [editingDailyGroup, setEditingDailyGroup] = useState(null)
+  const [editingAdditionalGroup, setEditingAdditionalGroup] = useState(null)
+  const [showAllDailyTasks, setShowAllDailyTasks] = useState(false)
+  const [showAllAdditionalTasks, setShowAllAdditionalTasks] = useState(false)
+  const [expandedAdditionalTaskGroups, setExpandedAdditionalTaskGroups] = useState({})
+
+  // Separate Additional Tasks
+  const [additionalTasks, setAdditionalTasks] = useState(
+    () => loadTasks(ADDITIONAL_STORAGE_KEY)
+  )
+  const [additionalTaskText, setAdditionalTaskText] = useState('')
+  const [additionalTaskDrafts, setAdditionalTaskDrafts] = useState([])
+  const [newAdditionalTaskSubject, setNewAdditionalTaskSubject] = useState('')
+  const [additionalTaskDate, setAdditionalTaskDate] = useState(getTodayString)
+  const [showAdditionalTaskForm, setShowAdditionalTaskForm] = useState(false)
+
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [currentMonth, setCurrentMonth] = useState(() => new Date())
+  const [progressMonth, setProgressMonth] = useState(() => new Date())
+
+  // Study hours tracker: committed time is saved; session time is added only on confirmation.
+  const [studyRunning, setStudyRunning] = useState(false)
+  const [studySessionSeconds, setStudySessionSeconds] = useState(0)
+  const [studyTotalSeconds, setStudyTotalSeconds] = useState(() => {
+    const saved = Number(localStorage.getItem('studentai_study_seconds_v1') || 0)
+    return Number.isFinite(saved) && saved > 0 ? saved : 0
+  })
+  useEffect(() => {
+    if (!studyRunning) return undefined
+    const interval = window.setInterval(() => setStudySessionSeconds(value => value + 1), 1000)
+    return () => window.clearInterval(interval)
+  }, [studyRunning])
+  useEffect(() => {
+    try { localStorage.setItem('studentai_study_seconds_v1', String(studyTotalSeconds)) }
+    catch (error) { console.error('Could not save study hours:', error) }
+  }, [studyTotalSeconds])
+
+  function formatStudyTime(totalSeconds) {
+    const hours = Math.floor(totalSeconds / 3600)
+    const minutes = Math.floor((totalSeconds % 3600) / 60)
+    const seconds = totalSeconds % 60
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+  }
+
+  function addStudySessionToProgress() {
+    if (studyRunning || studySessionSeconds <= 0) return
+    setStudyTotalSeconds(total => total + studySessionSeconds)
+    setStudySessionSeconds(0)
+  }
+
+  // Simple saved reminders
+  const [showReminderForm, setShowReminderForm] = useState(false)
+  const [reminderText, setReminderText] = useState('')
+  const [reminderDateTime, setReminderDateTime] = useState('')
+  const [reminders, setReminders] = useState(() => {
+    try {
+      const saved = localStorage.getItem('studentai_reminders_v1')
+      const parsed = saved ? JSON.parse(saved) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch { return [] }
+  })
+
+  useEffect(() => {
+    try { localStorage.setItem('studentai_reminders_v1', JSON.stringify(reminders)) }
+    catch (error) { console.error('Could not save reminders:', error) }
+  }, [reminders])
+
+  function saveReminder(event) {
+    event.preventDefault()
+    if (!reminderText.trim() || !reminderDateTime) return
+    setReminders(prev => [...prev, { id: `${Date.now()}`, text: reminderText.trim(), at: reminderDateTime }].sort((a, b) => a.at.localeCompare(b.at)))
+    setReminderText('')
+    setReminderDateTime('')
+    setShowReminderForm(false)
+  }
+
+  // Floating stopwatch for Study Centre
+  const [stopwatchOpen, setStopwatchOpen] = useState(false)
+  const [stopwatchRunning, setStopwatchRunning] = useState(false)
+  const [stopwatchElapsed, setStopwatchElapsed] = useState(0)
+  const [stopwatchFullscreen, setStopwatchFullscreen] = useState(false)
+  const [stopwatchPosition, setStopwatchPosition] = useState({ x: 24, y: 110 })
+  const [stopwatchDragOffset, setStopwatchDragOffset] = useState(null)
+
+  // Calculator
+  const [calcExpr, setCalcExpr] = useState('')
+  const [calcLast, setCalcLast] = useState('')
+  const [calcDone, setCalcDone] = useState(false)
+  const [calcError, setCalcError] = useState(false)
+  const [calcAngle, setCalcAngle] = useState('deg')
+  const [calcShowSci, setCalcShowSci] = useState(true)
+  const [calcHistory, setCalcHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('studentai_calc_history_v1') || '[]')
+      return Array.isArray(saved) ? saved.slice(0, 30) : []
+    } catch { return [] }
+  })
+
+  useEffect(() => {
+    try { localStorage.setItem('studentai_calc_history_v1', JSON.stringify(calcHistory)) }
+    catch (error) { console.error('Could not save calculator history:', error) }
+  }, [calcHistory])
+
+  function calcAppend(value, kind) {
+    let base = calcExpr
+    const wasFinished = calcDone || calcError
+    if (wasFinished) {
+      base = calcDone && !calcError && (kind === 'binop' || kind === 'postop') ? calcExpr : ''
+      setCalcDone(false)
+      setCalcError(false)
+      setCalcLast('')
+    }
+    if (value === '.' && (base.match(/[0-9.]*$/)?.[0] || '').includes('.')) return
+    if (kind === 'binop') {
+      if (base === '' && value !== '−') return
+      if (/[+−×÷^]$/.test(base)) base = base.slice(0, -1)
+    }
+    if (kind === 'postop' && base === '') return
+    setCalcExpr(base + value)
+  }
+
+  function calcClear() {
+    setCalcExpr('')
+    setCalcLast('')
+    setCalcDone(false)
+    setCalcError(false)
+  }
+
+  function calcBackspace() {
+    if (calcDone || calcError) { calcClear(); return }
+    const stripped = calcExpr.replace(/(?:a?sin|a?cos|a?tan|log|ln|√)\($/, '')
+    setCalcExpr(stripped !== calcExpr ? stripped : calcExpr.slice(0, -1))
+  }
+
+  function calcEquals() {
+    if (!calcExpr || calcDone) return
+    try {
+      const result = calcFormat(calcEvaluate(calcExpr, calcAngle))
+      setCalcHistory(prev => [{ id: `${Date.now()}`, expr: calcExpr, result }, ...prev].slice(0, 30))
+      setCalcLast(`${calcExpr} =`)
+      setCalcExpr(result)
+      setCalcDone(true)
+    } catch {
+      setCalcError(true)
+      setCalcDone(false)
+    }
+  }
+
+  function calcPressKey(key) {
+    if (key.action === 'clear') calcClear()
+    else if (key.action === 'back') calcBackspace()
+    else if (key.action === 'equals') calcEquals()
+    else if (key.action === 'ans') {
+      const previous = calcHistory[0]?.result
+      if (previous) calcAppend(previous.includes('×') ? `(${previous})` : previous, 'fn')
+    } else calcAppend(key.value, key.kind)
+  }
+
+  useEffect(() => {
+    if (activePage !== 'Calculator') return undefined
+    const onKeyDown = event => {
+      const tag = event.target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) return
+      if (tag === 'BUTTON' && event.key === 'Enter') return
+      const key = event.key
+      if (/^[0-9]$/.test(key) || key === '.') calcAppend(key, 'digit')
+      else if (key === '+') calcAppend('+', 'binop')
+      else if (key === '-') calcAppend('−', 'binop')
+      else if (key === '*') calcAppend('×', 'binop')
+      else if (key === '/') { event.preventDefault(); calcAppend('÷', 'binop') }
+      else if (key === '^') calcAppend('^', 'binop')
+      else if (key === '%') calcAppend('%', 'postop')
+      else if (key === '!') calcAppend('!', 'postop')
+      else if (key === '(') calcAppend('(', 'open')
+      else if (key === ')') calcAppend(')', 'close')
+      else if (key === 'Enter' || key === '=') { event.preventDefault(); calcEquals() }
+      else if (key === 'Backspace') calcBackspace()
+      else if (key === 'Escape') calcClear()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  let calcPreview = null
+  if (calcExpr && !calcError) {
+    try { calcPreview = calcFormat(calcEvaluate(calcExpr, calcAngle)) } catch { calcPreview = null }
+  }
+  const calcResultText = calcError ? 'Error' : calcDone ? calcExpr : (calcPreview ?? (calcExpr ? '' : '0'))
+
+  // Weekly recurring study timetable
+  const TIMETABLE_STORAGE_KEY = 'studentai_weekly_timetable_v1'
+  const weekdays = [
+    { value: 'Monday', short: 'Mon' }, { value: 'Tuesday', short: 'Tue' },
+    { value: 'Wednesday', short: 'Wed' }, { value: 'Thursday', short: 'Thu' },
+    { value: 'Friday', short: 'Fri' }, { value: 'Saturday', short: 'Sat' },
+    { value: 'Sunday', short: 'Sun' },
+  ]
+  const [timetable, setTimetable] = useState(() => {
+    try {
+      const saved = localStorage.getItem('studentai_weekly_timetable_v1')
+      const parsed = saved ? JSON.parse(saved) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch { return [] }
+  })
+  const [timetableView, setTimetableView] = useState('weekly')
+  const [selectedTimetableDay, setSelectedTimetableDay] = useState(
+    () => weekdays[(new Date().getDay() + 6) % 7].value
+  )
+  const [showTimetableForm, setShowTimetableForm] = useState(false)
+  const [editingTimetableId, setEditingTimetableId] = useState(null)
+  const [timetableDraft, setTimetableDraft] = useState({ day: weekdays[(new Date().getDay() + 6) % 7].value, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' })
+
+  useEffect(() => {
+    try { localStorage.setItem('studentai_weekly_timetable_v1', JSON.stringify(timetable)) }
+    catch (error) { console.error('Could not save timetable:', error) }
+  }, [timetable])
+
+  function saveTimetableSlot(event) {
+    event.preventDefault()
+    const { day, subject, start, end, color, note } = timetableDraft
+    if (!subject.trim() || !day || !start || !end || end <= start) return
+    const hasClash = timetable.some(slot => slot.day === day && slot.id !== editingTimetableId && start < slot.end && end > slot.start)
+    if (hasClash && !window.confirm('This time overlaps another slot on the same day. Save anyway?')) return
+    const slot = { id: editingTimetableId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, day, subject: subject.trim(), start, end, color, note: note.trim() }
+    setTimetable(prev => editingTimetableId ? prev.map(item => item.id === editingTimetableId ? slot : item) : [...prev, slot])
+    setShowTimetableForm(false)
+    setEditingTimetableId(null)
+    setTimetableDraft({ day, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' })
+  }
+
+  function editTimetableSlot(slot) {
+    setTimetableDraft({ day: slot.day, subject: slot.subject, start: slot.start, end: slot.end, color: slot.color || '#7055d5', note: slot.note || '' })
+    setEditingTimetableId(slot.id)
+    setShowTimetableForm(true)
+  }
+
+  function deleteTimetableSlot(id) {
+    if (window.confirm('Delete this timetable slot?')) setTimetable(prev => prev.filter(slot => slot.id !== id))
+  }
+
+  // Stopwatch clock: elapsed time is measured in seconds
+  useEffect(() => {
+    if (!stopwatchRunning) return undefined
+    const timer = window.setInterval(() => {
+      setStopwatchElapsed(value => value + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [stopwatchRunning])
+
+  // Save normal tasks and additional tasks separately
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
+    } catch (error) {
+      console.error('Could not save daily tasks:', error)
+    }
+  }, [tasks])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        ADDITIONAL_STORAGE_KEY,
+        JSON.stringify(additionalTasks)
+      )
+    } catch (error) {
+      console.error('Could not save additional tasks:', error)
+    }
+  }, [additionalTasks])
+
+  // Normal task calculations
+  const selectedTasks = tasks.filter(task => task.date === selectedDate)
+  const completed = selectedTasks.filter(task => task.done).length
+  const remaining = selectedTasks.filter(task => !task.done).length
+
+  const progress = selectedTasks.length
+    ? Math.round((completed / selectedTasks.length) * 100)
+    : 0
+
+  // Additional task calculations (independent)
+  const selectedAdditionalTasks = additionalTasks.filter(
+    task => task.date === selectedDate
+  )
+
+  const additionalCompleted = selectedAdditionalTasks.filter(
+    task => task.done
+  ).length
+
+  const additionalRemaining = selectedAdditionalTasks.filter(
+    task => !task.done
+  ).length
+
+  function addTaskDraft() {
+    if (!newTask.trim()) return
+    setTaskDrafts(prev => [...prev, newTask.trim()])
+    setNewTask('')
+  }
+
+  function removeTaskDraft(index) {
+    setTaskDrafts(prev => prev.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  function addTask(e) {
+    e.preventDefault()
+
+    const allTaskTitles = [...taskDrafts, newTask.trim()].filter(Boolean)
+    if (allTaskTitles.length === 0 || selectedTaskDates.length === 0 || !newTaskSubject.trim()) return
+
+    const timestamp = Date.now()
+    const newTasks = selectedTaskDates.flatMap(date =>
+      allTaskTitles.map((title, index) => ({
+        id: `${timestamp}-${date}-${index}`,
+        title,
+        subject: newTaskSubject.trim(),
+        done: false,
+        date,
+      }))
+    )
+
+    setTasks(prev => [...prev, ...newTasks])
+    setNewTask('')
+    setTaskDrafts([])
+    setNewTaskSubject('')
+    setSelectedTaskDates([])
+    setTaskCalendarOpen(false)
+    setShowTaskForm(false)
+  }
+
+  function toggleTask(id) {
+    setTasks(prev =>
+      prev.map(task =>
+        task.id === id ? { ...task, done: !task.done } : task
+      )
+    )
+  }
+
+  function deleteTask(id) {
+    setTasks(prev => prev.filter(task => task.id !== id))
+  }
+
+  // Additional task functions: date -> subject -> multiple tasks
+  function addAdditionalTaskDraft() {
+    if (!additionalTaskText.trim()) return
+    setAdditionalTaskDrafts(prev => [...prev, additionalTaskText.trim()])
+    setAdditionalTaskText('')
+  }
+
+  function removeAdditionalTaskDraft(index) {
+    setAdditionalTaskDrafts(prev => prev.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  function addAdditionalTask(e) {
+    e.preventDefault()
+
+    const allTaskTitles = [...additionalTaskDrafts, additionalTaskText.trim()].filter(Boolean)
+    if (allTaskTitles.length === 0 || !additionalTaskDate || !newAdditionalTaskSubject.trim()) return
+
+    const timestamp = Date.now()
+    const newTasks = allTaskTitles.map((title, index) => ({
+      id: `${timestamp}-${index}`,
+      title,
+      subject: newAdditionalTaskSubject.trim(),
+      done: false,
+      date: additionalTaskDate,
+    }))
+
+    setAdditionalTasks(prev => [...prev, ...newTasks])
+    setAdditionalTaskText('')
+    setAdditionalTaskDrafts([])
+    setNewAdditionalTaskSubject('')
+    setShowAdditionalTaskForm(false)
+  }
+
+  function toggleAdditionalTask(id) {
+    setAdditionalTasks(prev =>
+      prev.map(task =>
+        task.id === id ? { ...task, done: !task.done } : task
+      )
+    )
+  }
+
+  function deleteAdditionalTask(id) {
+    setAdditionalTasks(prev => prev.filter(task => task.id !== id))
+  }
+
+  function startEditGroup(group, type) {
+    const editData = {
+      date: group.date,
+      subject: group.subject,
+      originalSubject: group.subject,
+      tasks: group.tasks.map(task => ({ ...task, title: task.title })),
+    }
+    if (type === 'daily') setEditingDailyGroup(editData)
+    else setEditingAdditionalGroup(editData)
+  }
+
+  function updateEditTask(type, taskId, title) {
+    const setter = type === 'daily' ? setEditingDailyGroup : setEditingAdditionalGroup
+    setter(prev => prev ? ({ ...prev, tasks: prev.tasks.map(task => task.id === taskId ? { ...task, title } : task) }) : prev)
+  }
+
+  function saveEditedGroup(type) {
+    const editData = type === 'daily' ? editingDailyGroup : editingAdditionalGroup
+    if (!editData || !editData.subject.trim() || editData.tasks.some(task => !task.title.trim())) return
+    const setter = type === 'daily' ? setTasks : setAdditionalTasks
+    setter(prev => prev.map(task => {
+      const belongsToGroup = task.date === editData.date && (task.subject || 'General') === (type === 'daily' ? editingDailyGroup : editingAdditionalGroup).originalSubject
+      const editedTask = editData.tasks.find(item => item.id === task.id)
+      return belongsToGroup && editedTask ? { ...task, title: editedTask.title.trim(), subject: editData.subject.trim() } : task
+    }))
+    if (type === 'daily') setEditingDailyGroup(null)
+    else setEditingAdditionalGroup(null)
+  }
+
+  // Calendar calculations
+  const year = currentMonth.getFullYear()
+  const month = currentMonth.getMonth()
+
+  const monthName = currentMonth.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+  const firstDay = new Date(year, month, 1).getDay()
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+
+  const calendarDays = [
+    ...Array(firstDay).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ]
+
+  const todayString = getTodayString()
+
+  function makeDateString(day) {
+    return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  }
+
+  function changeMonth(amount) {
+    setCurrentMonth(new Date(year, month + amount, 1))
+  }
+
+  // Multi-date calendar used by the Add New Task form
+  const taskCalendarYear = taskCalendarMonth.getFullYear()
+  const taskCalendarMonthIndex = taskCalendarMonth.getMonth()
+  const taskCalendarMonthName = taskCalendarMonth.toLocaleDateString('en-US', {
+    month: 'long', year: 'numeric'
+  })
+  const taskCalendarFirstDay = new Date(taskCalendarYear, taskCalendarMonthIndex, 1).getDay()
+  const taskCalendarDaysInMonth = new Date(taskCalendarYear, taskCalendarMonthIndex + 1, 0).getDate()
+  const taskCalendarDays = [
+    ...Array(taskCalendarFirstDay).fill(null),
+    ...Array.from({ length: taskCalendarDaysInMonth }, (_, index) => index + 1),
+  ]
+
+  function makeTaskDateString(day) {
+    return `${taskCalendarYear}-${String(taskCalendarMonthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  }
+
+  function toggleTaskDate(dateValue) {
+    setSelectedTaskDates(prev =>
+      prev.includes(dateValue)
+        ? prev.filter(date => date !== dateValue)
+        : [...prev, dateValue].sort()
+    )
+  }
+
+  const formattedDate = new Date(
+    `${selectedDate}T00:00:00`
+  ).toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+
+  // Group daily tasks by date and subject for the Daily Tasks page.
+  const groupedDailyTasks = Object.values(
+    tasks.reduce((groups, task) => {
+      const date = task.date || getTodayString()
+      const subject = task.subject || 'General'
+      const key = `${date}__${subject}`
+
+      if (!groups[key]) groups[key] = { date, subject, tasks: [] }
+      groups[key].tasks.push(task)
+      return groups
+    }, {})
+  ).sort((a, b) => a.date.localeCompare(b.date) || a.subject.localeCompare(b.subject))
+
+  // Group additional tasks by date and subject, just like Daily Tasks.
+  const groupedAdditionalTasks = Object.values(
+    additionalTasks.reduce((groups, task) => {
+      const date = task.date || getTodayString()
+      const subject = task.subject || 'General'
+      const key = `${date}__${subject}`
+      if (!groups[key]) groups[key] = { date, subject, tasks: [] }
+      groups[key].tasks.push(task)
+      return groups
+    }, {})
+  ).sort((a, b) => a.date.localeCompare(b.date) || a.subject.localeCompare(b.subject))
+
+  // By default, show only today's task groups. 'See all tasks' reveals every date.
+  const visibleDailyTaskGroups = showAllDailyTasks
+    ? groupedDailyTasks
+    : groupedDailyTasks.filter(group => group.date === todayString)
+  const visibleAdditionalTaskGroups = showAllAdditionalTasks
+    ? groupedAdditionalTasks
+    : groupedAdditionalTasks.filter(group => group.date === todayString)
+
+  // Monthly progress calculations (normal tasks only)
+  const graphYear = progressMonth.getFullYear()
+  const graphMonth = progressMonth.getMonth()
+
+  const graphMonthName = progressMonth.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+  const daysInGraphMonth = new Date(
+    graphYear,
+    graphMonth + 1,
+    0
+  ).getDate()
+
+  const graphDays = Array.from(
+    { length: daysInGraphMonth },
+    (_, index) => {
+      const day = index + 1
+      const dateString = `${graphYear}-${String(graphMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+
+      const dayTasks = tasks.filter(task => task.date === dateString)
+      const dayCompleted = dayTasks.filter(task => task.done).length
+      const isFuture = dateString > todayString
+
+      return {
+        day,
+        dateString,
+        total: dayTasks.length,
+        completed: dayCompleted,
+        percentage:
+          !isFuture && dayTasks.length > 0
+            ? Math.round((dayCompleted / dayTasks.length) * 100)
+            : null,
+      }
+    }
+  )
+
+  const graphRecordedDays = graphDays.filter(
+    day => day.percentage !== null
+  )
+
+  // Timetable helpers
+  const todayWeekday = weekdays[(new Date().getDay() + 6) % 7].value
+  const TT_HOUR_HEIGHT = 56
+  const toMinutes = time => { const [h, m] = time.split(':').map(Number); return h * 60 + m }
+  const formatSlotTime = time => {
+    const [h, m] = time.split(':').map(Number)
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`
+  }
+  const formatHourLabel = hour => `${hour % 12 || 12} ${hour >= 12 ? 'PM' : 'AM'}`
+  const formatDuration = mins => {
+    const h = Math.floor(mins / 60)
+    const m = mins % 60
+    return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`
+  }
+  const ttGridStartHour = timetable.length ? Math.min(7, Math.floor(Math.min(...timetable.map(slot => toMinutes(slot.start))) / 60)) : 7
+  const ttGridEndHour = timetable.length ? Math.max(21, Math.ceil(Math.max(...timetable.map(slot => toMinutes(slot.end))) / 60)) : 21
+  const ttHours = Array.from({ length: ttGridEndHour - ttGridStartHour }, (_, i) => ttGridStartHour + i)
+  const ttTotalMinutes = timetable.reduce((sum, slot) => sum + (toMinutes(slot.end) - toMinutes(slot.start)), 0)
+  const scrollToTimetableForm = () => setTimeout(() => document.getElementById('tt-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+
+  // Progress page data
+  const formatDateKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const graphMonthKey = `${graphYear}-${String(graphMonth + 1).padStart(2, '0')}`
+  const monthTasks = tasks.filter(task => (task.date || '').startsWith(graphMonthKey))
+  const monthDone = monthTasks.filter(task => task.done).length
+  const monthPastTasks = monthTasks.filter(task => task.date <= todayString)
+  const monthRate = monthPastTasks.length
+    ? Math.round((monthPastTasks.filter(task => task.done).length / monthPastTasks.length) * 100)
+    : 0
+  const subjectStats = Object.values(
+    monthTasks.reduce((groups, task) => {
+      const subject = task.subject || 'General'
+      if (!groups[subject]) groups[subject] = { subject, total: 0, done: 0 }
+      groups[subject].total += 1
+      if (task.done) groups[subject].done += 1
+      return groups
+    }, {})
+  ).sort((a, b) => b.total - a.total)
+  const subjectColors = ['#7055d5', '#22a06b', '#f59e0b', '#e5527a', '#2f8fe0', '#14b8a6']
+  const studyStreak = (() => {
+    let count = 0
+    const cursor = new Date()
+    for (let i = 0; i < 365; i += 1) {
+      const key = formatDateKey(cursor)
+      const hasDone = tasks.some(task => task.date === key && task.done)
+      if (hasDone) count += 1
+      else if (key !== todayString) break
+      cursor.setDate(cursor.getDate() - 1)
+    }
+    return count
+  })()
+  const studyHoursText = `${Math.floor(studyTotalSeconds / 3600)}h ${Math.floor((studyTotalSeconds % 3600) / 60)}m`
+
+  // Daily Tasks page helpers
+  const dtTodayTasks = tasks.filter(task => task.date === todayString)
+  const dtTodayDone = dtTodayTasks.filter(task => task.done).length
+  const dtOverdue = tasks.filter(task => task.date < todayString && !task.done).length
+  const dtUpcoming = tasks.filter(task => task.date > todayString).length
+
+  const renderTaskGroups = ({ groups, type, expandedMap, setExpandedMap, editing, setEditing, onToggle, onDelete, emptyText }) => {
+    if (groups.length === 0) {
+      return <div className="dt-empty"><span>📝</span><p>{emptyText}</p></div>
+    }
+    return groups.map(group => {
+      const key = `${group.date}__${group.subject}`
+      const isExpanded = key in expandedMap ? expandedMap[key] : group.date === todayString
+      const total = group.tasks.length
+      const done = group.tasks.filter(task => task.done).length
+      const percent = Math.round((done / total) * 100)
+      const dateObj = new Date(`${group.date}T00:00:00`)
+      const isToday = group.date === todayString
+      const isOverdue = group.date < todayString && done < total
+      const isEditing = editing?.date === group.date && editing?.originalSubject === group.subject
+      return (
+        <section className={`dt-group${isEditing ? ' editing' : ''}${done === total ? ' complete' : ''}`} key={key}>
+          <div
+            className="dt-group-head"
+            role="button"
+            tabIndex={0}
+            aria-expanded={isExpanded}
+            onClick={() => setExpandedMap(prev => ({ ...prev, [key]: !isExpanded }))}
+            onKeyDown={e => { if (e.key === 'Enter') setExpandedMap(prev => ({ ...prev, [key]: !isExpanded })) }}
+          >
+            <div className={`dt-date-badge${isToday ? ' today' : ''}`}>
+              <b>{dateObj.getDate()}</b>
+              <span>{dateObj.toLocaleDateString('en-US', { month: 'short' })}</span>
+            </div>
+            <div className="dt-group-info">
+              <div className="dt-group-title">
+                <strong>{group.subject}</strong>
+                {isToday && <i className="dt-chip today">Today</i>}
+                {isOverdue && <i className="dt-chip overdue">Overdue</i>}
+                {done === total && <i className="dt-chip done">Done ✓</i>}
+              </div>
+              <small>{dateObj.toLocaleDateString('en-US', { weekday: 'long' })} · {done}/{total} completed</small>
+              <div className="dt-mini-track"><div style={{ width: `${percent}%` }} /></div>
+            </div>
+            <button
+              type="button"
+              className="dt-edit-btn"
+              onClick={e => { e.stopPropagation(); startEditGroup(group, type) }}
+            >
+              Edit
+            </button>
+            <span className={`dt-chevron${isExpanded ? ' open' : ''}`}>▾</span>
+          </div>
+
+          {isEditing && (
+            <div className="dt-edit-panel">
+              <label>Subject<input value={editing.subject} onChange={e => setEditing(prev => ({ ...prev, subject: e.target.value }))} /></label>
+              {editing.tasks.map(task => (
+                <label key={task.id}>Task<input value={task.title} onChange={e => updateEditTask(type, task.id, e.target.value)} /></label>
+              ))}
+              <div className="dt-edit-actions">
+                <button type="button" className="dt-save-btn" onClick={() => saveEditedGroup(type)}>Save Changes</button>
+                <button type="button" className="dt-cancel-btn" onClick={() => setEditing(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {isExpanded && (
+            <ul className="dt-task-list">
+              {group.tasks.map(task => {
+                const menuId = type === 'daily' ? task.id : `additional-${task.id}`
+                return (
+                  <li className={`dt-task${task.done ? ' done' : ''}`} key={task.id}>
+                    <label>
+                      <input type="checkbox" checked={task.done} onChange={() => onToggle(task.id)} />
+                      <span>{task.title}</span>
+                    </label>
+                    <div className="dt-more-wrap">
+                      <button type="button" className="dt-more-btn" aria-label={`More options for ${task.title}`} aria-expanded={openTaskMenu === menuId} onClick={() => setOpenTaskMenu(openTaskMenu === menuId ? null : menuId)}>⋮</button>
+                      {openTaskMenu === menuId && (
+                        <div className="dt-more-menu">
+                          <button type="button" onClick={() => { onDelete(task.id); setOpenTaskMenu(null) }}>🗑 Delete</button>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )
+    })
+  }
+
+  function openPage(page) {
+    setActivePage(page)
+    setMenuOpen(false)
+  }
+
+  return (
+    <div className="app">
+      <style>{`
+        .task-calendar-icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+        .task-date-trigger{gap:10px}
+        .compact-task-input{height:44px!important;min-height:44px!important;padding:10px 14px!important;resize:none}
+        .task-multi-entry>label{width:100%}
+        .task-group-toggle{width:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;margin:8px 0;border:1px solid #eeeaf7;border-radius:10px;background:#faf9ff;color:#34264f;text-align:left;cursor:pointer}
+        .task-group-chevron{font-size:18px;color:#7055d5;width:16px}
+        .task-group-date{font-weight:600;white-space:nowrap}
+        .task-group-subject{font-weight:600;color:#7055d5;overflow:hidden;text-overflow:ellipsis}
+        .task-group-count{margin-left:auto;color:#888;font-size:12px;white-space:nowrap}
+        .compact-task-details{padding:4px 12px 8px 28px}
+        .compact-task-item{min-height:42px!important;padding:7px 10px!important;position:relative}
+        .task-more-wrap{position:relative;margin-left:auto}
+        .task-more-button{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:#51418c;font-size:23px;line-height:1;cursor:pointer}
+        .task-more-button:hover{background:#eeeafa}
+        .task-more-menu{position:absolute;right:0;top:34px;z-index:20;min-width:110px;padding:5px;background:#fff;border:1px solid #eeeaf7;border-radius:9px;box-shadow:0 8px 22px #24164a22}
+        .task-more-menu button{width:100%;padding:9px 12px;border:0;border-radius:6px;background:#fff;color:#b42318;text-align:left;cursor:pointer}
+        .task-more-menu button:hover{background:#fff1f0}
+        .add-another-task-button{width:auto!important;min-height:36px!important;padding:8px 14px!important;align-self:flex-start}
+
+        .quick-actions-section{margin:4px 0 28px;padding:26px;background:#fff;border:1px solid #eeeaf7;border-radius:20px;box-shadow:0 10px 28px rgba(56,36,105,.05)}
+        .quick-actions-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+        .quick-actions-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#8068d5}
+        .quick-actions-heading h2{margin:6px 0 4px;color:#30234d;font-size:24px}
+        .quick-actions-heading p{margin:0;color:#898398;font-size:13px}
+        .quick-actions-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+        .quick-action-card{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:11px;min-height:190px;padding:23px;text-align:left;border:1px solid #eee9fa;border-radius:19px;background:linear-gradient(145deg,#fff 0%,#faf8ff 100%);cursor:pointer;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+        .quick-action-card:before{content:'';position:absolute;top:0;left:0;width:100%;height:4px;background:linear-gradient(90deg,#7055d5,#b5a5f4);opacity:.85}.quick-action-card:hover{transform:translateY(-4px);box-shadow:0 16px 30px rgba(83,61,151,.13);border-color:#d9cff8}
+        .quick-action-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:#eee9ff;font-size:23px;box-shadow:inset 0 0 0 1px #ffffffa8}
+        .reminder-action .quick-action-icon{background:#fff2df}.plan-action .quick-action-icon{background:#e8f7ef}
+        .add-task-action .quick-action-icon{background:#e8f1ff}.progress-action .quick-action-icon{background:#fff0f5}.track-study-action .quick-action-icon{background:#e8f8f5}
+        .quick-action-title{font-size:18px;font-weight:800;color:#34264f;letter-spacing:-.2px}
+        .quick-action-description{font-size:13px;line-height:1.55;color:#898398}
+        .quick-action-link{margin-top:auto;color:#7055d5;font-size:13px;font-weight:800;padding-top:5px}.quick-action-link b{display:inline-block;margin-left:5px;transition:transform .2s}.quick-action-card:hover .quick-action-link b{transform:translateX(4px)}
+        .quick-reminder-form{margin-top:18px;padding:20px;border:1px solid #e9e2fb;border-radius:15px;background:#faf8ff;display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+        .quick-reminder-form-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:flex-start}
+        .quick-reminder-form-heading h3{margin:0 0 4px;color:#34264f}.quick-reminder-form-heading p{margin:0;color:#898398;font-size:12px}
+        .quick-reminder-form-heading button,.quick-reminder-item button{border:0;background:transparent;color:#766a8e;font-size:22px;cursor:pointer}
+        .quick-reminder-form input{min-width:0;width:100%;box-sizing:border-box;padding:12px;border:1px solid #e3ddef;border-radius:9px;background:white;color:#34264f;font:inherit}
+        .quick-reminder-save{padding:12px 16px;border:0;border-radius:9px;background:#7055d5;color:#fff;font-weight:700;cursor:pointer}
+        .quick-reminder-list{grid-column:1/-1;display:grid;gap:8px;margin-top:6px}.quick-reminder-list>strong{color:#51436f;font-size:13px}
+        .quick-reminder-item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#fff;border:1px solid #eeeaf7;border-radius:9px}
+        .quick-reminder-item span{display:grid;gap:3px;color:#40345b;font-size:13px}.quick-reminder-item small{color:#9991a9;font-size:11px}
+        @media(max-width:760px){.quick-actions-grid{grid-template-columns:1fr}.quick-action-card{min-height:145px}.quick-reminder-form{grid-template-columns:1fr}.quick-reminder-form-heading{grid-column:1}.quick-reminder-list{grid-column:1}}
+        .study-hours-dashboard{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:28px;align-items:center;margin:0 0 24px;padding:28px 32px;border-radius:20px;background:linear-gradient(120deg,#5840b8 0%,#7960d7 58%,#a18bed 100%);color:#fff;box-shadow:0 12px 28px rgba(91,66,189,.16)}
+        .study-hours-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.7px;opacity:.82}
+        .study-hours-copy h2{margin:7px 0;color:#fff;font-size:25px}.study-hours-copy>p{max-width:560px;margin:0;color:rgba(255,255,255,.82);font-size:13px;line-height:1.5}
+        .study-session-clock{margin:18px 0 12px;font-size:clamp(34px,5vw,48px);font-weight:800;letter-spacing:2px;font-variant-numeric:tabular-nums}
+        .study-hours-controls{display:flex;gap:10px;flex-wrap:wrap}.study-hours-controls button{padding:12px 19px;border:0;border-radius:11px;font-weight:800;cursor:pointer;transition:transform .15s,box-shadow .15s}.study-hours-controls button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 7px 16px #28165b33}
+        .study-hours-start{background:#fff;color:#624bc1}.study-hours-add{background:#ffe8e8;color:#b42335}.study-hours-add:disabled{opacity:.55;cursor:not-allowed}
+        .study-hours-saved{display:flex;align-items:center;gap:12px;margin-top:16px;flex-wrap:wrap}.study-hours-saved span{font-size:12px;color:rgba(255,255,255,.85)}
+        .study-hours-saved strong{display:inline-flex;padding:7px 12px;border-radius:9px;background:#b42335;color:#fff;font-size:14px;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px rgba(90,12,24,.18)}
+        .study-task-ring-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center}.study-task-ring{width:150px;height:150px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#fff var(--task-progress),rgba(255,255,255,.2) 0);position:relative;box-shadow:0 8px 25px rgba(38,20,95,.15)}
+        .study-task-ring:before{content:"";position:absolute;inset:9px;border-radius:50%;background:#755bd1}.study-task-ring-inner{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px}.study-task-ring-inner strong{font-size:31px}.study-task-ring-inner span{font-size:9px;font-weight:800;letter-spacing:1.2px;opacity:.82}.study-task-ring-wrap>p{margin:12px 0 0;font-size:11px;color:rgba(255,255,255,.86);text-align:center}
+        .progress-study-hours{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-top:22px;padding:17px 19px;border-radius:13px;background:#fff5f5;border:1px solid #f6d7dc;color:#7d2635}.progress-study-hours span{font-size:13px;font-weight:700}.progress-study-hours strong{font-size:20px;font-variant-numeric:tabular-nums}
+        @media(max-width:650px){.study-hours-dashboard{grid-template-columns:1fr;padding:22px}.study-task-ring-wrap{flex-direction:row;gap:16px;justify-content:flex-start}.study-task-ring{width:112px;height:112px;flex:none}.study-task-ring:before{inset:7px}.study-task-ring-inner strong{font-size:24px}.study-task-ring-wrap>p{text-align:left}}
+      `}</style>
+
+      {/* PERMANENT ICON RAIL */}
+      <div className="sidebar-rail">
+        <button
+          className="rail-menu-button"
+          onClick={() => setMenuOpen(!menuOpen)}
+          aria-label="Toggle menu"
+          title="Open menu"
+        >
+          ☰
+        </button>
+
+        {navigation.map(item => (
+          <button
+            key={item.name}
+            className={`rail-icon ${
+              activePage === item.name ? 'rail-active' : ''
+            }`}
+            title={item.name}
+            aria-label={item.name}
+            onClick={() => openPage(item.name)}
+          >
+            {item.icon}
+          </button>
+        ))}
+      </div>
+
+      {/* MENU OVERLAY */}
+      {menuOpen && (
+        <div
+          className="menu-overlay"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+
+      {/* SLIDING SIDEBAR */}
+      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
+        <div className="sidebar-header">
+          <h2 className="logo">✦ StudentAI</h2>
+
+          <button
+            className="close-menu"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Close menu"
+          >
+            ×
+          </button>
+        </div>
+
+        <p className="menu-label">WORKSPACE</p>
+
+        <nav>
+          {navigation.map(item => (
+            <button
+              key={item.name}
+              className={activePage === item.name ? 'active' : ''}
+              onClick={() => openPage(item.name)}
+            >
+              <span className="nav-icon">{item.icon}</span>
+              <span>{item.name}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <p>YOUR PERSONAL</p>
+          <h3>Growth Partner ✨</h3>
+          <small>Learn better. Grow every day.</small>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <main className={`main ${menuOpen ? 'main-expanded' : ''}`}>
+
+        {/* TOP HEADER */}
+        <header className="topbar">
+          <div className="topbar-left">
+            <span>My Workspace</span>
+          </div>
+
+          <div className="topbar-right">
+            {/* CALENDAR */}
+            <div className="calendar-wrapper">
+              <button
+                className="calendar-trigger"
+                type="button"
+                onClick={() => setCalendarOpen(!calendarOpen)}
+              >
+                <span className="calendar-icon">
+                  <svg
+                    width="21"
+                    height="21"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect x="3" y="5" width="18" height="16" rx="3" />
+                    <path d="M16 3v4M8 3v4M3 10h18" />
+                    <path d="M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01" />
+                  </svg>
+                </span>
+
+                <span>
+                  {new Date(`${selectedDate}T00:00:00`).toLocaleDateString(
+                    'en-US',
+                    { day: 'numeric', month: 'short' }
+                  )}
+                </span>
+              </button>
+
+              {calendarOpen && (
+                <div className="calendar-popup">
+                  <div className="calendar-heading">
+                    <div>
+                      <small>YOUR CALENDAR</small>
+                      <h3>{monthName}</h3>
+                    </div>
+
+                    <div className="calendar-arrows">
+                      <button type="button" onClick={() => changeMonth(-1)}>‹</button>
+                      <button type="button" onClick={() => changeMonth(1)}>›</button>
+                    </div>
+                  </div>
+
+                  <div className="calendar-grid">
+                    {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
+                      <div className="calendar-weekday" key={day}>
+                        {day}
+                      </div>
+                    ))}
+
+                    {calendarDays.map((day, index) => {
+                      if (day === null) {
+                        return <div key={`empty-${index}`} />
+                      }
+
+                      const dateValue = makeDateString(day)
+                      const dayTasks = tasks.filter(
+                        task => task.date === dateValue
+                      )
+
+                      const hasTasks = dayTasks.length > 0
+                      const allCompleted =
+                        hasTasks && dayTasks.every(task => task.done)
+                      const hasPending =
+                        hasTasks && dayTasks.some(task => !task.done)
+                      const isPastDate = dateValue < todayString
+
+                      let taskStatus = ''
+
+                      if (allCompleted) {
+                        taskStatus = 'completed'
+                      } else if (hasPending && isPastDate) {
+                        taskStatus = 'overdue'
+                      } else if (hasPending) {
+                        taskStatus = 'pending'
+                      }
+
+                      return (
+                        <button
+                          type="button"
+                          key={day}
+                          className={`calendar-day ${
+                            selectedDate === dateValue ? 'selected' : ''
+                          } ${todayString === dateValue ? 'today' : ''}`}
+                          onClick={() => {
+                            setSelectedDate(dateValue)
+                            setTaskDate(dateValue)
+                            setAdditionalTaskDate(dateValue)
+                            setCalendarOpen(false)
+                          }}
+                        >
+                          {day}
+                          {hasTasks && (
+                            <span className={`calendar-task-dot ${taskStatus}`} />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="calendar-footer">
+                    <span>Selected date</span>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(todayString)
+                        setTaskDate(todayString)
+                        setAdditionalTaskDate(todayString)
+                        setCurrentMonth(new Date())
+                        setCalendarOpen(false)
+                      }}
+                    >
+                      Today
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="profile">👤 Student</div>
+          </div>
+        </header>
+
+        {/* WELCOME SECTION */}
+        <section className="welcome">
+          <div>
+            <p className="eyebrow">YOUR PERSONAL STUDY SPACE</p>
+            <h1>Welcome back! 👋</h1>
+            <p>Let's make today productive and meaningful.</p>
+          </div>
+
+          <div className="welcome-icon">✦</div>
+        </section>
+
+        {/* DASHBOARD PAGE */}
+        {activePage === 'Dashboard' && (
+          <>
+            <section className="dash-stats">
+              <div className="dash-stat">
+                <span className="dash-stat-icon dash-icon-purple">📋</span>
+                <div><small>Total tasks</small><strong>{selectedTasks.length}</strong></div>
+              </div>
+              <div className="dash-stat">
+                <span className="dash-stat-icon dash-icon-green">✅</span>
+                <div><small>Completed</small><strong>{completed}</strong></div>
+              </div>
+              <div className="dash-stat">
+                <span className="dash-stat-icon dash-icon-orange">⏳</span>
+                <div><small>Remaining</small><strong>{remaining}</strong></div>
+              </div>
+              <div className="dash-stat">
+                <span className="dash-stat-icon dash-icon-pink">⏱</span>
+                <div><small>Study time</small><strong className="dash-stat-time">{formatStudyTime(studyTotalSeconds)}</strong></div>
+              </div>
+            </section>
+
+            <section className="dash-grid">
+              <div className="dash-card dash-tasks">
+                <div className="dash-card-head">
+                  <div>
+                    <h2>{selectedDate === todayString ? "Today's Tasks" : 'Tasks'}</h2>
+                    <p>{formattedDate}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="dash-add-btn"
+                    onClick={() => { setActivePage('Daily Tasks'); setSelectedTaskDates([]); setTaskCalendarMonth(new Date()); setTaskCalendarOpen(false); setShowTaskForm(true) }}
+                  >
+                    + Add Task
+                  </button>
+                </div>
+
+                <div className="dash-progress-line">
+                  <div className="dash-progress-track"><div className="dash-progress-fill" style={{ width: `${progress}%` }} /></div>
+                  <span>{progress}%</span>
+                </div>
+
+                {selectedTasks.length === 0 ? (
+                  <div className="dash-empty">
+                    <span>🎯</span>
+                    <p>No tasks for this day yet.</p>
+                    <small>Add a task to start building your streak.</small>
+                  </div>
+                ) : (
+                  <ul className="dash-task-list">
+                    {selectedTasks.slice(0, 6).map(task => (
+                      <li key={task.id} className={task.done ? 'dash-task done' : 'dash-task'}>
+                        <label>
+                          <input type="checkbox" checked={task.done} onChange={() => toggleTask(task.id)} />
+                          <span className="dash-task-title">{task.title}</span>
+                        </label>
+                        <span className="dash-task-subject">{task.subject || 'General'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {selectedTasks.length > 6 && (
+                  <button type="button" className="dash-more-link" onClick={() => setActivePage('Daily Tasks')}>
+                    + {selectedTasks.length - 6} more tasks →
+                  </button>
+                )}
+              </div>
+
+              <div className="dash-side">
+                <div className="dash-timer">
+                  <span className="study-hours-eyebrow">STUDY TIMER</span>
+                  <div className="study-session-clock">{formatStudyTime(studySessionSeconds)}</div>
+                  <div className="study-hours-controls">
+                    <button type="button" className="study-hours-start" onClick={() => setStudyRunning(value => !value)}>
+                      {studyRunning ? 'Stop' : 'Start'}
+                    </button>
+                    <button type="button" className="dash-timer-save" onClick={addStudySessionToProgress} disabled={studyRunning || studySessionSeconds === 0}>
+                      Add to Progress
+                    </button>
+                  </div>
+                  <p className="dash-timer-note">Total added: <b>{formatStudyTime(studyTotalSeconds)}</b></p>
+                </div>
+
+                <div className="dash-card dash-ring-card">
+                  <div className="dash-ring" style={{ '--task-progress': `${progress}%` }}>
+                    <div className="dash-ring-inner"><strong>{progress}%</strong></div>
+                  </div>
+                  <div>
+                    <h3>Task completion</h3>
+                    <p>{completed} of {selectedTasks.length} tasks done</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="quick-actions-section">
+              <div className="quick-actions-heading">
+                <div>
+                  <span className="quick-actions-eyebrow">MAKE YOUR NEXT MOVE</span>
+                  <h2>Quick Actions</h2>
+                  <p>Small steps, steady progress.</p>
+                </div>
+              </div>
+
+              <div className="quick-actions-grid">
+                <button type="button" className="quick-action-card add-task-action" onClick={() => { setActivePage('Daily Tasks'); setSelectedTaskDates([]); setTaskCalendarMonth(new Date()); setTaskCalendarOpen(false); setShowTaskForm(true); }}>
+                  <span className="quick-action-icon">＋</span>
+                  <span className="quick-action-title">Add New Task</span>
+                  <span className="quick-action-description">Add a task, choose dates and organise it by subject.</span>
+                  <span className="quick-action-link">Create a task <b>→</b></span>
+                </button>
+
+                <button type="button" className="quick-action-card progress-action" onClick={() => setActivePage('Progress')}>
+                  <span className="quick-action-icon">◔</span>
+                  <span className="quick-action-title">Progress</span>
+                  <span className="quick-action-description">Review your completed tasks and recorded study hours.</span>
+                  <span className="quick-action-link">View progress <b>→</b></span>
+                </button>
+
+                <button type="button" className="quick-action-card track-study-action" onClick={() => { setActivePage('Study Centre'); setStopwatchOpen(true); }}>
+                  <span className="quick-action-icon">⏱</span>
+                  <span className="quick-action-title">Track Your Study</span>
+                  <span className="quick-action-description">Open your study tools and weekly timetable.</span>
+                  <span className="quick-action-link">Open Study Centre <b>→</b></span>
+                </button>
+              </div>
+              {showReminderForm && (
+                <form className="quick-reminder-form" onSubmit={saveReminder}>
+                  <div className="quick-reminder-form-heading">
+                    <div><h3>Create a reminder</h3><p>Choose what you need to remember and when.</p></div>
+                    <button type="button" aria-label="Close reminder form" onClick={() => setShowReminderForm(false)}>×</button>
+                  </div>
+                  <input value={reminderText} onChange={event => setReminderText(event.target.value)} placeholder="e.g. Revise Chemistry" required />
+                  <input type="datetime-local" value={reminderDateTime} onChange={event => setReminderDateTime(event.target.value)} required />
+                  <button type="submit" className="quick-reminder-save">Save Reminder</button>
+                  {reminders.length > 0 && (
+                    <div className="quick-reminder-list">
+                      <strong>Saved reminders</strong>
+                      {reminders.map(reminder => (
+                        <div className="quick-reminder-item" key={reminder.id}>
+                          <span><b>{reminder.text}</b><small>{new Date(reminder.at).toLocaleString()}</small></span>
+                          <button type="button" aria-label={`Delete ${reminder.text}`} onClick={() => setReminders(prev => prev.filter(item => item.id !== reminder.id))}>×</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </form>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* DAILY TASKS PAGE */}
+        {activePage === 'Daily Tasks' && (
+          <section className="dt-page">
+            <div className="pg-stats">
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-purple">📋</span>
+                <div><small>Today's tasks</small><strong>{dtTodayTasks.length}</strong><em>scheduled for today</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-green">✅</span>
+                <div><small>Done today</small><strong>{dtTodayDone}<i>/{dtTodayTasks.length}</i></strong><em>keep going</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-pink">⚠️</span>
+                <div><small>Overdue</small><strong>{dtOverdue}</strong><em>from earlier days</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-orange">📅</span>
+                <div><small>Upcoming</small><strong>{dtUpcoming}</strong><em>planned ahead</em></div>
+              </div>
+            </div>
+
+            <div className="dt-grid">
+              {/* NORMAL DAILY TASKS */}
+              <div className="dt-card">
+                <div className="dt-card-head">
+                  <div>
+                    <h2>My Daily Tasks</h2>
+                    <p>Organised by date and subject · {tasks.filter(task => task.done).length}/{tasks.length} done overall</p>
+                  </div>
+                  {!showTaskForm && (
+                    <button
+                      type="button"
+                      className="dt-add-btn"
+                      onClick={() => {
+                        setSelectedTaskDates([])
+                        setTaskCalendarMonth(new Date())
+                        setTaskCalendarOpen(false)
+                        setShowTaskForm(true)
+                      }}
+                    >
+                      + Add Task
+                    </button>
+                  )}
+                </div>
+
+                {showTaskForm && (
+                <form className="new-task-form" onSubmit={addTask}>
+                  {/* STEP 1: DATE */}
+                  <div className="new-task-step">
+                    <span className="new-task-badge">1</span>
+                    <div className="new-task-body">
+                      <span className="new-task-label">Select Date(s)</span>
+                      <div className="task-date-picker">
+                        <button
+                          type="button"
+                          className="task-date-trigger"
+                          onClick={() => setTaskCalendarOpen(open => !open)}
+                        >
+                          <span>
+                            {selectedTaskDates.length === 0
+                              ? 'Choose date'
+                              : `${selectedTaskDates.length} date${selectedTaskDates.length === 1 ? '' : 's'} selected`}
+                          </span>
+                          <span className="task-date-trigger-arrow">▾</span>
+                        </button>
+
+                        {taskCalendarOpen && (
+                          <div className="calendar-popup task-calendar-popup">
+                            <div className="calendar-heading">
+                              <div><small>SELECT DATE(S)</small><h3>{taskCalendarMonthName}</h3></div>
+                              <div className="calendar-arrows">
+                                <button type="button" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex - 1, 1))}>‹</button>
+                                <button type="button" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex + 1, 1))}>›</button>
+                              </div>
+                            </div>
+                            <div className="calendar-grid">
+                              {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
+                                <div className="calendar-weekday" key={day}>{day}</div>
+                              ))}
+                              {taskCalendarDays.map((day, index) => {
+                                if (day === null) return <div key={`task-empty-${index}`} />
+                                const dateValue = makeTaskDateString(day)
+                                const isSelected = selectedTaskDates.includes(dateValue)
+                                const isToday = dateValue === todayString
+                                return (
+                                  <button
+                                    type="button"
+                                    key={dateValue}
+                                    className={`calendar-day ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+                                    onClick={() => toggleTaskDate(dateValue)}
+                                    aria-pressed={isSelected}
+                                  >
+                                    {day}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            <div className="calendar-footer task-calendar-footer">
+                              <span>{selectedTaskDates.length} date(s) selected</span>
+                              <button type="button" onClick={() => setTaskCalendarOpen(false)}>Done</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {selectedTaskDates.length > 0 && (
+                        <div className="new-task-chips">
+                          {selectedTaskDates.map(date => (
+                            <button type="button" key={date} className="new-task-chip" onClick={() => toggleTaskDate(date)} title="Remove date">
+                              {new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} ✕
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* STEP 2: SUBJECT */}
+                  {selectedTaskDates.length > 0 && (
+                    <div className="new-task-step">
+                      <span className="new-task-badge">2</span>
+                      <div className="new-task-body">
+                        <label className="new-task-label" htmlFor="new-task-subject">Subject</label>
+                        <input
+                          id="new-task-subject"
+                          className="new-task-input"
+                          value={newTaskSubject}
+                          onChange={e => setNewTaskSubject(e.target.value)}
+                          placeholder="e.g. Physics, Chemistry, Maths"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* STEP 3: TASKS */}
+                  {selectedTaskDates.length > 0 && newTaskSubject.trim() && (
+                    <div className="new-task-step">
+                      <span className="new-task-badge">3</span>
+                      <div className="new-task-body">
+                        <label className="new-task-label" htmlFor="new-task-title">Tasks</label>
+                        <input
+                          id="new-task-title"
+                          className="new-task-input"
+                          value={newTask}
+                          onChange={e => setNewTask(e.target.value)}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTaskDraft() } }}
+                          placeholder="Write a task..."
+                        />
+                        <button type="button" className="add-another-task-button" onClick={addTaskDraft}>
+                          + Add Another Task
+                        </button>
+                        {taskDrafts.length > 0 && (
+                          <ol className="task-draft-list">
+                            {taskDrafts.map((draft, index) => (
+                              <li key={`${index}-${draft}`}>
+                                <span>{draft}</span>
+                                <button type="button" onClick={() => removeTaskDraft(index)} aria-label={`Remove ${draft}`}>✕</button>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="new-task-actions">
+                    <button
+                      type="submit"
+                      className="new-task-save"
+                      disabled={!(selectedTaskDates.length > 0 && newTaskSubject.trim() && (taskDrafts.length > 0 || newTask.trim()))}
+                    >
+                      Save All Tasks
+                    </button>
+                    <button
+                      type="button"
+                      className="new-task-cancel"
+                      onClick={() => {
+                        setShowTaskForm(false)
+                        setNewTask('')
+                        setTaskDrafts([])
+                        setNewTaskSubject('')
+                        setTaskCalendarOpen(false)
+                        setSelectedTaskDates([])
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+                <div className="dt-tabs">
+                  <button type="button" className={!showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(false)}>Today</button>
+                  <button type="button" className={showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(true)}>All dates</button>
+                </div>
+
+                <div className="dt-groups">
+                  {renderTaskGroups({
+                    groups: visibleDailyTaskGroups,
+                    type: 'daily',
+                    expandedMap: expandedTaskGroups,
+                    setExpandedMap: setExpandedTaskGroups,
+                    editing: editingDailyGroup,
+                    setEditing: setEditingDailyGroup,
+                    onToggle: toggleTask,
+                    onDelete: deleteTask,
+                    emptyText: showAllDailyTasks ? 'No tasks yet. Add your first task!' : 'No tasks for today. Enjoy, or add one!',
+                  })}
+                </div>
+              </div>
+
+              {/* SEPARATE ADDITIONAL TASKS */}
+              <div className="dt-card dt-card-extra">
+                <div className="dt-card-head">
+                  <div>
+                    <h2>⭐ Additional Tasks</h2>
+                    <p>Extras outside your daily routine · {additionalTasks.filter(task => task.done).length}/{additionalTasks.length} done</p>
+                  </div>
+                  {!showAdditionalTaskForm && (
+                    <button
+                      type="button"
+                      className="dt-add-btn"
+                      onClick={() => {
+                        setAdditionalTaskDate(selectedDate)
+                        setShowAdditionalTaskForm(true)
+                      }}
+                    >
+                      + Add Task
+                    </button>
+                  )}
+                </div>
+
+                {showAdditionalTaskForm && (
+                  <form className="new-task-form" onSubmit={addAdditionalTask}>
+                    <div className="new-task-step">
+                      <span className="new-task-badge">1</span>
+                      <div className="new-task-body">
+                        <label className="new-task-label" htmlFor="extra-task-date">Date</label>
+                        <input id="extra-task-date" type="date" className="new-task-input" value={additionalTaskDate} onChange={e => setAdditionalTaskDate(e.target.value)} required />
+                      </div>
+                    </div>
+
+                    <div className="new-task-step">
+                      <span className="new-task-badge">2</span>
+                      <div className="new-task-body">
+                        <label className="new-task-label" htmlFor="extra-task-subject">Subject</label>
+                        <input id="extra-task-subject" className="new-task-input" value={newAdditionalTaskSubject} onChange={e => setNewAdditionalTaskSubject(e.target.value)} placeholder="e.g. Personal, Project, Sports" />
+                      </div>
+                    </div>
+
+                    {newAdditionalTaskSubject.trim() && (
+                      <div className="new-task-step">
+                        <span className="new-task-badge">3</span>
+                        <div className="new-task-body">
+                          <label className="new-task-label" htmlFor="extra-task-title">Tasks</label>
+                          <input
+                            id="extra-task-title"
+                            className="new-task-input"
+                            value={additionalTaskText}
+                            onChange={e => setAdditionalTaskText(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addAdditionalTaskDraft() } }}
+                            placeholder="Write an additional task..."
+                          />
+                          <button type="button" className="add-another-task-button" onClick={addAdditionalTaskDraft}>+ Add Another Task</button>
+                          {additionalTaskDrafts.length > 0 && (
+                            <ol className="task-draft-list">
+                              {additionalTaskDrafts.map((draft, index) => (
+                                <li key={`${index}-${draft}`}>
+                                  <span>{draft}</span>
+                                  <button type="button" onClick={() => removeAdditionalTaskDraft(index)} aria-label={`Remove ${draft}`}>✕</button>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="new-task-actions">
+                      <button
+                        type="submit"
+                        className="new-task-save"
+                        disabled={!(additionalTaskDate && newAdditionalTaskSubject.trim() && (additionalTaskDrafts.length > 0 || additionalTaskText.trim()))}
+                      >
+                        Save All Tasks
+                      </button>
+                      <button
+                        type="button"
+                        className="new-task-cancel"
+                        onClick={() => {
+                          setShowAdditionalTaskForm(false)
+                          setAdditionalTaskText('')
+                          setAdditionalTaskDrafts([])
+                          setNewAdditionalTaskSubject('')
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="dt-tabs">
+                  <button type="button" className={!showAllAdditionalTasks ? 'active' : ''} onClick={() => setShowAllAdditionalTasks(false)}>Today</button>
+                  <button type="button" className={showAllAdditionalTasks ? 'active' : ''} onClick={() => setShowAllAdditionalTasks(true)}>All dates</button>
+                </div>
+
+                <div className="dt-groups">
+                  {renderTaskGroups({
+                    groups: visibleAdditionalTaskGroups,
+                    type: 'additional',
+                    expandedMap: expandedAdditionalTaskGroups,
+                    setExpandedMap: setExpandedAdditionalTaskGroups,
+                    editing: editingAdditionalGroup,
+                    setEditing: setEditingAdditionalGroup,
+                    onToggle: toggleAdditionalTask,
+                    onDelete: deleteAdditionalTask,
+                    emptyText: showAllAdditionalTasks ? 'No additional tasks yet.' : 'No additional tasks for today.',
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* AI ASSISTANT PAGE */}
+        {activePage === 'AI Assistant' && (
+          <section className="panel">
+            <h2>AI Assistant</h2>
+            <p>Your personal AI assistant will be added here.</p>
+          </section>
+        )}
+
+        {/* STUDY CENTRE PAGE */}
+        {activePage === 'Study Centre' && (
+          <section className="panel">
+            <h2>Study Centre</h2>
+            <p>Your study materials and timetable will be available here.</p>
+            <div className="study-tools-grid">
+              <div className="study-tool-card">
+                <div className="study-tool-icon">⏱</div>
+                <div className="study-tool-copy">
+                  <h3>Study Stopwatch</h3>
+                  <p>Track study sessions with a floating, movable stopwatch.</p>
+                </div>
+                <button type="button" className="study-tool-button" onClick={() => setStopwatchOpen(true)}>
+                  {stopwatchOpen ? 'Show Stopwatch' : 'Open Stopwatch'}
+                </button>
+              </div>
+              <div className="study-tool-card">
+                <div className="study-tool-icon">📅</div>
+                <div className="study-tool-copy">
+                  <h3>Weekly Timetable</h3>
+                  <p>Plan subjects by day and time. Your schedule repeats every week.</p>
+                </div>
+                <button type="button" className="study-tool-button" onClick={() => { setTimetableView('weekly'); document.getElementById('weekly-timetable')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
+                  View Timetable
+                </button>
+              </div>
+            </div>
+
+            <section className="tt-panel" id="weekly-timetable">
+              <div className="tt-header">
+                <div>
+                  <span className="tt-eyebrow">PLAN YOUR WEEK</span>
+                  <h2>My Study Timetable</h2>
+                  <p>Your routine repeats automatically every week.</p>
+                </div>
+                <div className="tt-header-right">
+                  <div className="tt-summary"><small>Planned per week</small><strong>{timetable.length ? formatDuration(ttTotalMinutes) : '0h'}</strong></div>
+                  <button type="button" className="tt-add-btn" onClick={() => { setEditingTimetableId(null); setTimetableDraft({ day: selectedTimetableDay, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' }); setShowTimetableForm(value => !value); scrollToTimetableForm() }}>{showTimetableForm ? '× Close' : '+ Add Time Slot'}</button>
+                </div>
+              </div>
+
+              {showTimetableForm && (
+                <form className="tt-form" id="tt-form" onSubmit={saveTimetableSlot}>
+                  <div className="tt-form-title">{editingTimetableId ? 'Edit study slot' : 'Create a study slot'}</div>
+                  <label>Day<select value={timetableDraft.day} onChange={e => setTimetableDraft(prev => ({ ...prev, day: e.target.value }))}>{weekdays.map(day => <option key={day.value} value={day.value}>{day.value}</option>)}</select></label>
+                  <label>Subject<input value={timetableDraft.subject} onChange={e => setTimetableDraft(prev => ({ ...prev, subject: e.target.value }))} placeholder="e.g. Mathematics" required /></label>
+                  <label>From<input type="time" value={timetableDraft.start} onChange={e => setTimetableDraft(prev => ({ ...prev, start: e.target.value }))} required /></label>
+                  <label>To<input type="time" value={timetableDraft.end} onChange={e => setTimetableDraft(prev => ({ ...prev, end: e.target.value }))} required /></label>
+                  <label>Colour<input className="tt-color-input" type="color" value={timetableDraft.color} onChange={e => setTimetableDraft(prev => ({ ...prev, color: e.target.value }))} /></label>
+                  <label className="tt-note-field">Notes (optional)<input value={timetableDraft.note} onChange={e => setTimetableDraft(prev => ({ ...prev, note: e.target.value }))} placeholder="Chapter, topic or reminder" /></label>
+                  {timetableDraft.end <= timetableDraft.start && <p className="tt-warning">End time must be later than start time.</p>}
+                  <div className="tt-form-actions">
+                    <button type="submit" className="tt-save" disabled={!timetableDraft.subject.trim() || timetableDraft.end <= timetableDraft.start}>{editingTimetableId ? 'Save Changes' : 'Add to Timetable'}</button>
+                    <button type="button" className="tt-cancel" onClick={() => { setShowTimetableForm(false); setEditingTimetableId(null) }}>Cancel</button>
+                  </div>
+                </form>
+              )}
+
+              <div className="tt-view-switch">
+                <button type="button" className={timetableView === 'weekly' ? 'active' : ''} onClick={() => setTimetableView('weekly')}>Weekly View</button>
+                <button type="button" className={timetableView === 'daily' ? 'active' : ''} onClick={() => setTimetableView('daily')}>Daily View</button>
+              </div>
+
+              {timetable.length === 0 && (
+                <div className="tt-empty-hint">
+                  <span>🗓️</span>
+                  <div><strong>Your timetable is empty</strong><p>Tap “+ Add Time Slot” to place your first study session.</p></div>
+                </div>
+              )}
+
+              {timetableView === 'weekly' && (
+                <div className="tt-scroll">
+                  <div className="tt-grid">
+                    <div className="tt-corner" />
+                    {weekdays.map(day => (
+                      <div key={day.value} className={`tt-day-head${day.value === todayWeekday ? ' today' : ''}`}>
+                        <span>{day.short}</span>
+                        {day.value === todayWeekday && <i>Today</i>}
+                      </div>
+                    ))}
+
+                    <div className="tt-times">
+                      {ttHours.map(hour => <div className="tt-time" key={hour} style={{ height: TT_HOUR_HEIGHT }}><span>{formatHourLabel(hour)}</span></div>)}
+                    </div>
+
+                    {weekdays.map(day => {
+                      const daySlots = timetable.filter(slot => slot.day === day.value)
+                      return (
+                        <div key={day.value} className={`tt-col${day.value === todayWeekday ? ' today' : ''}`} style={{ height: ttHours.length * TT_HOUR_HEIGHT }}>
+                          {ttHours.map(hour => <div className="tt-cell" key={hour} style={{ height: TT_HOUR_HEIGHT }} />)}
+                          {daySlots.map(slot => {
+                            const duration = toMinutes(slot.end) - toMinutes(slot.start)
+                            const top = (toMinutes(slot.start) - ttGridStartHour * 60) * TT_HOUR_HEIGHT / 60
+                            const height = Math.max(duration * TT_HOUR_HEIGHT / 60, 24)
+                            return (
+                              <div
+                                key={slot.id}
+                                className="tt-block"
+                                role="button"
+                                tabIndex={0}
+                                title="Click to edit"
+                                style={{ top, height: height - 2, borderLeftColor: slot.color, background: `${slot.color}22` }}
+                                onClick={() => { editTimetableSlot(slot); scrollToTimetableForm() }}
+                                onKeyDown={e => { if (e.key === 'Enter') { editTimetableSlot(slot); scrollToTimetableForm() } }}
+                              >
+                                <strong>{slot.subject}</strong>
+                                {height >= 44 && <span style={{ color: slot.color }}>{formatSlotTime(slot.start)} – {formatSlotTime(slot.end)}</span>}
+                                {height >= 70 && slot.note && <em>{slot.note}</em>}
+                                <button type="button" className="tt-block-delete" aria-label={`Delete ${slot.subject}`} onClick={e => { e.stopPropagation(); deleteTimetableSlot(slot.id) }}>×</button>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {timetableView === 'daily' && (() => {
+                const daySlots = timetable.filter(slot => slot.day === selectedTimetableDay).sort((a, b) => a.start.localeCompare(b.start))
+                const dayMinutes = daySlots.reduce((sum, slot) => sum + (toMinutes(slot.end) - toMinutes(slot.start)), 0)
+                return (
+                  <div className="tt-day-view">
+                    <div className="tt-day-tabs">
+                      {weekdays.map(day => (
+                        <button type="button" key={day.value} className={selectedTimetableDay === day.value ? 'active' : ''} onClick={() => setSelectedTimetableDay(day.value)}>
+                          {day.short}{day.value === todayWeekday && <i />}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="tt-day-summary">
+                      <h3>{selectedTimetableDay}</h3>
+                      <span>{daySlots.length} {daySlots.length === 1 ? 'session' : 'sessions'} · {daySlots.length ? formatDuration(dayMinutes) : '0h'}</span>
+                    </div>
+                    {daySlots.length === 0 ? (
+                      <div className="tt-day-empty">No study sessions planned for {selectedTimetableDay}.</div>
+                    ) : daySlots.map(slot => (
+                      <div className="tt-day-row" key={slot.id}>
+                        <div className="tt-day-time"><b>{formatSlotTime(slot.start)}</b><span>{formatSlotTime(slot.end)}</span></div>
+                        <article className="tt-day-card" style={{ borderLeftColor: slot.color, background: `${slot.color}18` }}>
+                          <div>
+                            <strong>{slot.subject}</strong>
+                            <small style={{ color: slot.color }}>{formatDuration(toMinutes(slot.end) - toMinutes(slot.start))}</small>
+                            {slot.note && <p>{slot.note}</p>}
+                          </div>
+                          <div className="tt-day-actions">
+                            <button type="button" onClick={() => { editTimetableSlot(slot); scrollToTimetableForm() }}>Edit</button>
+                            <button type="button" onClick={() => deleteTimetableSlot(slot.id)}>Delete</button>
+                          </div>
+                        </article>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })()}
+            </section>
+          </section>
+        )}
+
+        {/* PROGRESS PAGE: NORMAL TASKS ONLY */}
+        {activePage === 'Progress' && (
+          <section className="pg-page">
+            <div className="pg-stats">
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-purple">🎯</span>
+                <div><small>Completion rate</small><strong>{monthRate}%</strong><em>{graphMonthName}</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-green">✅</span>
+                <div><small>Tasks completed</small><strong>{monthDone}<i>/{monthTasks.length}</i></strong><em>this month</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-orange">🔥</span>
+                <div><small>Current streak</small><strong>{studyStreak}<i> {studyStreak === 1 ? 'day' : 'days'}</i></strong><em>days with a finished task</em></div>
+              </div>
+              <div className="pg-stat">
+                <span className="dash-stat-icon dash-icon-pink">⏱</span>
+                <div><small>Study time</small><strong className="pg-stat-small">{studyHoursText}</strong><em>added to progress</em></div>
+              </div>
+            </div>
+
+            <div className="pg-card">
+              <div className="pg-card-head">
+                <div>
+                  <h2>Daily Completion</h2>
+                  <p>{graphRecordedDays.length} {graphRecordedDays.length === 1 ? 'day' : 'days'} with recorded tasks · tap a bar to see that day</p>
+                </div>
+                <div className="pg-month-nav">
+                  <button type="button" aria-label="Previous month" onClick={() => setProgressMonth(new Date(graphYear, graphMonth - 1, 1))}>‹</button>
+                  <span>{graphMonthName}</span>
+                  <button type="button" aria-label="Next month" onClick={() => setProgressMonth(new Date(graphYear, graphMonth + 1, 1))}>›</button>
+                </div>
+              </div>
+
+              <div className="pg-chart">
+                <div className="pg-yaxis"><span>100%</span><span>50%</span><span>0%</span></div>
+                <div className="pg-plot" style={{ gridTemplateColumns: `repeat(${daysInGraphMonth}, minmax(0, 1fr))` }}>
+                  {graphDays.map(day => {
+                    const level = day.percentage === null ? 'none' : day.percentage >= 80 ? 'high' : day.percentage >= 50 ? 'mid' : 'low'
+                    return (
+                      <button
+                        type="button"
+                        key={day.dateString}
+                        className={`pg-day${selectedDate === day.dateString ? ' selected' : ''}${day.dateString === todayString ? ' today' : ''}`}
+                        onClick={() => setSelectedDate(day.dateString)}
+                        title={day.percentage === null ? `${day.day}: No tasks recorded` : `${day.day}: ${day.percentage}% (${day.completed}/${day.total} tasks)`}
+                      >
+                        <span className="pg-bar-area">
+                          <span className={`pg-bar ${level}`} style={{ height: day.percentage === null ? '3px' : `${Math.max(day.percentage, 4)}%` }} />
+                        </span>
+                        <span className="pg-day-label">{day.day % 5 === 0 || day.day === 1 || day.day === daysInGraphMonth || day.dateString === todayString ? day.day : ''}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="pg-legend">
+                <span><i className="high" /> 80% or more</span>
+                <span><i className="mid" /> 50–79%</span>
+                <span><i className="low" /> Below 50%</span>
+                <span><i className="none" /> No tasks</span>
+              </div>
+            </div>
+
+            <div className="pg-two">
+              <div className="pg-card">
+                <div className="pg-card-head">
+                  <div>
+                    <h2>Subject Breakdown</h2>
+                    <p>Tasks by subject in {graphMonthName}</p>
+                  </div>
+                </div>
+                {subjectStats.length === 0 ? (
+                  <div className="pg-empty"><span>📚</span><p>No tasks in this month yet.</p></div>
+                ) : (
+                  <div className="pg-subjects">
+                    {subjectStats.map((item, index) => {
+                      const percent = Math.round((item.done / item.total) * 100)
+                      const color = subjectColors[index % subjectColors.length]
+                      return (
+                        <div className="pg-subject" key={item.subject}>
+                          <div className="pg-subject-top">
+                            <strong><i style={{ background: color }} />{item.subject}</strong>
+                            <span>{item.done}/{item.total} · {percent}%</span>
+                          </div>
+                          <div className="pg-subject-track"><div style={{ width: `${percent}%`, background: color }} /></div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="pg-card">
+                <div className="pg-card-head">
+                  <div>
+                    <h2>Selected Day</h2>
+                    <p>{formattedDate}</p>
+                  </div>
+                </div>
+                <div className="pg-day-summary">
+                  <div className="dash-ring" style={{ '--task-progress': `${progress}%` }}>
+                    <div className="dash-ring-inner"><strong>{progress}%</strong></div>
+                  </div>
+                  <div className="pg-day-numbers">
+                    <div><b>{selectedTasks.length}</b><span>Total</span></div>
+                    <div><b className="good">{completed}</b><span>Done</span></div>
+                    <div><b className="warn">{remaining}</b><span>Left</span></div>
+                  </div>
+                </div>
+                {selectedTasks.length > 0 && (
+                  <ul className="pg-day-list">
+                    {selectedTasks.slice(0, 5).map(task => (
+                      <li key={task.id} className={task.done ? 'done' : ''}>
+                        <span>{task.done ? '✓' : '○'}</span>{task.title}
+                      </li>
+                    ))}
+                    {selectedTasks.length > 5 && <li className="more">+ {selectedTasks.length - 5} more</li>}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <p className="pg-note">Progress is calculated from Daily Tasks only. Additional Tasks are not included. Days without tasks show no percentage.</p>
+          </section>
+        )}
+
+        {activePage === 'Calculator' && (
+          <section className="calc-page">
+            <div className="calc-card">
+              <div className="calc-display">
+                <div className="calc-topline">
+                  <div className="calc-chips">
+                    <button type="button" className="calc-chip" onClick={() => setCalcAngle(angle => (angle === 'deg' ? 'rad' : 'deg'))} title="Switch between degrees and radians">{calcAngle === 'deg' ? 'DEG' : 'RAD'}</button>
+                    <button type="button" className={`calc-chip${calcShowSci ? ' on' : ''}`} onClick={() => setCalcShowSci(value => !value)}>Scientific</button>
+                  </div>
+                  <span className="calc-last">{calcLast}</span>
+                </div>
+                <div className="calc-expr">{calcDone ? '\u00A0' : (calcExpr || '\u00A0')}</div>
+                <div className={`calc-result${calcError ? ' error' : ''}`}>{calcResultText || '\u00A0'}</div>
+              </div>
+
+              <div className="calc-keys" onMouseDown={event => event.preventDefault()}>
+                {calcShowSci && (
+                  <div className="calc-sci">
+                    {CALC_SCI_KEYS.map(key => (
+                      <button type="button" key={key.label} className="calc-key sci" onClick={() => calcPressKey(key)}>{key.label}</button>
+                    ))}
+                  </div>
+                )}
+                <div className="calc-pad">
+                  {CALC_PAD_KEYS.map(key => (
+                    <button type="button" key={key.label} className={`calc-key${key.style ? ` ${key.style}` : ''}`} onClick={() => calcPressKey(key)}>{key.label}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="calc-history">
+              <div className="calc-history-head">
+                <h2>History</h2>
+                {calcHistory.length > 0 && <button type="button" onClick={() => setCalcHistory([])}>Clear</button>}
+              </div>
+              {calcHistory.length === 0 ? (
+                <div className="dt-empty"><span>🧮</span><p>Your calculations will appear here.</p></div>
+              ) : (
+                <ul className="calc-history-list">
+                  {calcHistory.map(item => (
+                    <li key={item.id}>
+                      <button type="button" onClick={() => { setCalcExpr(item.expr); setCalcDone(false); setCalcError(false); setCalcLast('') }} title="Tap to reuse this expression">
+                        <span>{item.expr}</span>
+                        <b>= {item.result}</b>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="calc-tip">Tip: use your keyboard too. Enter is =, Backspace deletes and Esc clears. Tap any history item to reuse it.</p>
+            </div>
+          </section>
+        )}
+
+        
+        <footer>
+          Made for your growth. One day at a time. ✨
+        </footer>
+
+      </main>
+    </div>
+  )
+}
+
+export default App
