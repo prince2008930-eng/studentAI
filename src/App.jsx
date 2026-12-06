@@ -4,13 +4,92 @@ import './App.css'
 const STORAGE_KEY = 'studentai_tasks_v1'
 const ADDITIONAL_STORAGE_KEY = 'studentai_additional_tasks_v1'
 
+const THEMES = [
+  { id: 'ocean', name: 'Ocean', swatch: '#2563eb' },
+  { id: 'violet', name: 'Violet', swatch: '#7c3aed' },
+  { id: 'rose', name: 'Rose', swatch: '#e11d48' },
+  { id: 'forest', name: 'Forest', swatch: '#15803d' },
+  { id: 'midnight', name: 'Midnight', swatch: 'linear-gradient(135deg, #0f172a 50%, #7aa7ff 50%)' },
+]
+
+const NAV_ICON_PATHS = {
+  dashboard: (
+    <>
+      <rect width="7" height="9" x="3" y="3" rx="1.5" />
+      <rect width="7" height="5" x="14" y="3" rx="1.5" />
+      <rect width="7" height="9" x="14" y="12" rx="1.5" />
+      <rect width="7" height="5" x="3" y="16" rx="1.5" />
+    </>
+  ),
+  tasks: (
+    <>
+      <rect width="8" height="4" x="8" y="2" rx="1" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+      <path d="m9 14 2 2 4-4" />
+    </>
+  ),
+  ai: (
+    <>
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4M22 5h-4M4 17v2M5 18H3" />
+    </>
+  ),
+  study: (
+    <>
+      <path d="M12 7v14" />
+      <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+    </>
+  ),
+  progress: (
+    <>
+      <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+      <path d="M18 17V9M13 17V5M8 17v-3" />
+    </>
+  ),
+  calculator: (
+    <>
+      <rect width="16" height="20" x="4" y="2" rx="2" />
+      <path d="M8 6h8M16 14v4M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01" />
+    </>
+  ),
+  palette: (
+    <>
+      <circle cx="13.5" cy="6.5" r=".5" />
+      <circle cx="17.5" cy="10.5" r=".5" />
+      <circle cx="8.5" cy="7.5" r=".5" />
+      <circle cx="6.5" cy="12.5" r=".5" />
+      <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+    </>
+  ),
+}
+
+function NavIcon({ name }) {
+  return (
+    <svg className="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {NAV_ICON_PATHS[name]}
+    </svg>
+  )
+}
+
+function LogoMark({ className = '' }) {
+  return (
+    <span className={`logo-mark ${className}`} aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+        <path d="M22 10v6" />
+        <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
+      </svg>
+    </span>
+  )
+}
+
 const navigation = [
-  { name: 'Dashboard', icon: '▦' },
-  { name: 'Daily Tasks', icon: '✓' },
-  { name: 'AI Assistant', icon: '✧' },
-  { name: 'Study Centre', icon: '▤' },
-  { name: 'Progress', icon: '▥' },
-  { name: 'Calculator', icon: '＝' },
+  { name: 'Dashboard', icon: <NavIcon name="dashboard" />, short: 'Home' },
+  { name: 'Daily Tasks', icon: <NavIcon name="tasks" />, short: 'Tasks' },
+  { name: 'AI Assistant', icon: <NavIcon name="ai" />, short: 'AI' },
+  { name: 'Study Centre', icon: <NavIcon name="study" />, short: 'Study' },
+  { name: 'Progress', icon: <NavIcon name="progress" />, short: 'Progress' },
+  { name: 'Calculator', icon: <NavIcon name="calculator" />, short: 'Calc' },
 ]
 
 function getTodayString() {
@@ -250,7 +329,18 @@ const CALC_PAD_KEYS = [
 ]
 
 function App() {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('studentai_theme_v1')
+      return THEMES.some(item => item.id === saved) ? saved : 'ocean'
+    } catch { return 'ocean' }
+  })
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false)
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    try { localStorage.setItem('studentai_theme_v1', theme) }
+    catch (error) { console.error('Could not save theme:', error) }
+  }, [theme])
   const [activePage, setActivePage] = useState('Dashboard')
   const [selectedDate, setSelectedDate] = useState(getTodayString)
 
@@ -347,7 +437,7 @@ function App() {
   const [stopwatchRunning, setStopwatchRunning] = useState(false)
   const [stopwatchElapsed, setStopwatchElapsed] = useState(0)
   const [stopwatchFullscreen, setStopwatchFullscreen] = useState(false)
-  const [stopwatchPosition, setStopwatchPosition] = useState({ x: 24, y: 110 })
+  const [stopwatchPosition, setStopwatchPosition] = useState(() => ({ x: window.innerWidth > 900 ? 280 : 16, y: 110 }))
   const [stopwatchDragOffset, setStopwatchDragOffset] = useState(null)
 
   // Calculator
@@ -356,7 +446,7 @@ function App() {
   const [calcDone, setCalcDone] = useState(false)
   const [calcError, setCalcError] = useState(false)
   const [calcAngle, setCalcAngle] = useState('deg')
-  const [calcShowSci, setCalcShowSci] = useState(true)
+  const [calcShowSci, setCalcShowSci] = useState(() => window.innerWidth > 650)
   const [calcHistory, setCalcHistory] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('studentai_calc_history_v1') || '[]')
@@ -470,13 +560,13 @@ function App() {
       return Array.isArray(parsed) ? parsed : []
     } catch { return [] }
   })
-  const [timetableView, setTimetableView] = useState('weekly')
+  const [timetableView, setTimetableView] = useState(() => (window.innerWidth <= 650 ? 'daily' : 'weekly'))
   const [selectedTimetableDay, setSelectedTimetableDay] = useState(
     () => weekdays[(new Date().getDay() + 6) % 7].value
   )
   const [showTimetableForm, setShowTimetableForm] = useState(false)
   const [editingTimetableId, setEditingTimetableId] = useState(null)
-  const [timetableDraft, setTimetableDraft] = useState({ day: weekdays[(new Date().getDay() + 6) % 7].value, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' })
+  const [timetableDraft, setTimetableDraft] = useState({ day: weekdays[(new Date().getDay() + 6) % 7].value, subject: '', start: '09:00', end: '10:00', color: '#2563eb', note: '' })
 
   useEffect(() => {
     try { localStorage.setItem('studentai_weekly_timetable_v1', JSON.stringify(timetable)) }
@@ -493,11 +583,11 @@ function App() {
     setTimetable(prev => editingTimetableId ? prev.map(item => item.id === editingTimetableId ? slot : item) : [...prev, slot])
     setShowTimetableForm(false)
     setEditingTimetableId(null)
-    setTimetableDraft({ day, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' })
+    setTimetableDraft({ day, subject: '', start: '09:00', end: '10:00', color: '#2563eb', note: '' })
   }
 
   function editTimetableSlot(slot) {
-    setTimetableDraft({ day: slot.day, subject: slot.subject, start: slot.start, end: slot.end, color: slot.color || '#7055d5', note: slot.note || '' })
+    setTimetableDraft({ day: slot.day, subject: slot.subject, start: slot.start, end: slot.end, color: slot.color || '#2563eb', note: slot.note || '' })
     setEditingTimetableId(slot.id)
     setShowTimetableForm(true)
   }
@@ -852,7 +942,7 @@ function App() {
       return groups
     }, {})
   ).sort((a, b) => b.total - a.total)
-  const subjectColors = ['#7055d5', '#22a06b', '#f59e0b', '#e5527a', '#2f8fe0', '#14b8a6']
+  const subjectColors = ['#2563eb', '#f59e0b', '#e11d48', '#16a34a', '#7c3aed', '#0891b2']
   const studyStreak = (() => {
     let count = 0
     const cursor = new Date()
@@ -962,151 +1052,91 @@ function App() {
     })
   }
 
+  const currentHour = new Date().getHours()
+  const greeting = currentHour < 12 ? 'Good morning' : currentHour < 17 ? 'Good afternoon' : 'Good evening'
+
+  const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const pageMeta = {
+    Dashboard: { title: `${greeting}, Student`, sub: todayLong },
+    'Daily Tasks': { title: 'Daily Tasks', sub: 'Plan, track and finish your tasks' },
+    'AI Assistant': { title: 'AI Assistant', sub: 'Your personal study helper' },
+    'Study Centre': { title: 'Study Centre', sub: 'Stopwatch and weekly timetable' },
+    Progress: { title: 'Progress', sub: 'See how consistent you have been' },
+    Calculator: { title: 'Calculator', sub: 'Scientific calculator with history' },
+  }
+  const sideTodayPercent = dtTodayTasks.length ? Math.round((dtTodayDone / dtTodayTasks.length) * 100) : 0
+
   function openPage(page) {
     setActivePage(page)
-    setMenuOpen(false)
+    setThemeMenuOpen(false)
+    window.scrollTo({ top: 0 })
   }
 
   return (
     <div className="app">
-      <style>{`
-        .task-calendar-icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-        .task-date-trigger{gap:10px}
-        .compact-task-input{height:44px!important;min-height:44px!important;padding:10px 14px!important;resize:none}
-        .task-multi-entry>label{width:100%}
-        .task-group-toggle{width:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;margin:8px 0;border:1px solid #eeeaf7;border-radius:10px;background:#faf9ff;color:#34264f;text-align:left;cursor:pointer}
-        .task-group-chevron{font-size:18px;color:#7055d5;width:16px}
-        .task-group-date{font-weight:600;white-space:nowrap}
-        .task-group-subject{font-weight:600;color:#7055d5;overflow:hidden;text-overflow:ellipsis}
-        .task-group-count{margin-left:auto;color:#888;font-size:12px;white-space:nowrap}
-        .compact-task-details{padding:4px 12px 8px 28px}
-        .compact-task-item{min-height:42px!important;padding:7px 10px!important;position:relative}
-        .task-more-wrap{position:relative;margin-left:auto}
-        .task-more-button{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:#51418c;font-size:23px;line-height:1;cursor:pointer}
-        .task-more-button:hover{background:#eeeafa}
-        .task-more-menu{position:absolute;right:0;top:34px;z-index:20;min-width:110px;padding:5px;background:#fff;border:1px solid #eeeaf7;border-radius:9px;box-shadow:0 8px 22px #24164a22}
-        .task-more-menu button{width:100%;padding:9px 12px;border:0;border-radius:6px;background:#fff;color:#b42318;text-align:left;cursor:pointer}
-        .task-more-menu button:hover{background:#fff1f0}
-        .add-another-task-button{width:auto!important;min-height:36px!important;padding:8px 14px!important;align-self:flex-start}
 
-        .quick-actions-section{margin:4px 0 28px;padding:26px;background:#fff;border:1px solid #eeeaf7;border-radius:20px;box-shadow:0 10px 28px rgba(56,36,105,.05)}
-        .quick-actions-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
-        .quick-actions-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#8068d5}
-        .quick-actions-heading h2{margin:6px 0 4px;color:#30234d;font-size:24px}
-        .quick-actions-heading p{margin:0;color:#898398;font-size:13px}
-        .quick-actions-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-        .quick-action-card{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:11px;min-height:190px;padding:23px;text-align:left;border:1px solid #eee9fa;border-radius:19px;background:linear-gradient(145deg,#fff 0%,#faf8ff 100%);cursor:pointer;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
-        .quick-action-card:before{content:'';position:absolute;top:0;left:0;width:100%;height:4px;background:linear-gradient(90deg,#7055d5,#b5a5f4);opacity:.85}.quick-action-card:hover{transform:translateY(-4px);box-shadow:0 16px 30px rgba(83,61,151,.13);border-color:#d9cff8}
-        .quick-action-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:#eee9ff;font-size:23px;box-shadow:inset 0 0 0 1px #ffffffa8}
-        .reminder-action .quick-action-icon{background:#fff2df}.plan-action .quick-action-icon{background:#e8f7ef}
-        .add-task-action .quick-action-icon{background:#e8f1ff}.progress-action .quick-action-icon{background:#fff0f5}.track-study-action .quick-action-icon{background:#e8f8f5}
-        .quick-action-title{font-size:18px;font-weight:800;color:#34264f;letter-spacing:-.2px}
-        .quick-action-description{font-size:13px;line-height:1.55;color:#898398}
-        .quick-action-link{margin-top:auto;color:#7055d5;font-size:13px;font-weight:800;padding-top:5px}.quick-action-link b{display:inline-block;margin-left:5px;transition:transform .2s}.quick-action-card:hover .quick-action-link b{transform:translateX(4px)}
-        .quick-reminder-form{margin-top:18px;padding:20px;border:1px solid #e9e2fb;border-radius:15px;background:#faf8ff;display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
-        .quick-reminder-form-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:flex-start}
-        .quick-reminder-form-heading h3{margin:0 0 4px;color:#34264f}.quick-reminder-form-heading p{margin:0;color:#898398;font-size:12px}
-        .quick-reminder-form-heading button,.quick-reminder-item button{border:0;background:transparent;color:#766a8e;font-size:22px;cursor:pointer}
-        .quick-reminder-form input{min-width:0;width:100%;box-sizing:border-box;padding:12px;border:1px solid #e3ddef;border-radius:9px;background:white;color:#34264f;font:inherit}
-        .quick-reminder-save{padding:12px 16px;border:0;border-radius:9px;background:#7055d5;color:#fff;font-weight:700;cursor:pointer}
-        .quick-reminder-list{grid-column:1/-1;display:grid;gap:8px;margin-top:6px}.quick-reminder-list>strong{color:#51436f;font-size:13px}
-        .quick-reminder-item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#fff;border:1px solid #eeeaf7;border-radius:9px}
-        .quick-reminder-item span{display:grid;gap:3px;color:#40345b;font-size:13px}.quick-reminder-item small{color:#9991a9;font-size:11px}
-        @media(max-width:760px){.quick-actions-grid{grid-template-columns:1fr}.quick-action-card{min-height:145px}.quick-reminder-form{grid-template-columns:1fr}.quick-reminder-form-heading{grid-column:1}.quick-reminder-list{grid-column:1}}
-        .study-hours-dashboard{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:28px;align-items:center;margin:0 0 24px;padding:28px 32px;border-radius:20px;background:linear-gradient(120deg,#5840b8 0%,#7960d7 58%,#a18bed 100%);color:#fff;box-shadow:0 12px 28px rgba(91,66,189,.16)}
-        .study-hours-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.7px;opacity:.82}
-        .study-hours-copy h2{margin:7px 0;color:#fff;font-size:25px}.study-hours-copy>p{max-width:560px;margin:0;color:rgba(255,255,255,.82);font-size:13px;line-height:1.5}
-        .study-session-clock{margin:18px 0 12px;font-size:clamp(34px,5vw,48px);font-weight:800;letter-spacing:2px;font-variant-numeric:tabular-nums}
-        .study-hours-controls{display:flex;gap:10px;flex-wrap:wrap}.study-hours-controls button{padding:12px 19px;border:0;border-radius:11px;font-weight:800;cursor:pointer;transition:transform .15s,box-shadow .15s}.study-hours-controls button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 7px 16px #28165b33}
-        .study-hours-start{background:#fff;color:#624bc1}.study-hours-add{background:#ffe8e8;color:#b42335}.study-hours-add:disabled{opacity:.55;cursor:not-allowed}
-        .study-hours-saved{display:flex;align-items:center;gap:12px;margin-top:16px;flex-wrap:wrap}.study-hours-saved span{font-size:12px;color:rgba(255,255,255,.85)}
-        .study-hours-saved strong{display:inline-flex;padding:7px 12px;border-radius:9px;background:#b42335;color:#fff;font-size:14px;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px rgba(90,12,24,.18)}
-        .study-task-ring-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center}.study-task-ring{width:150px;height:150px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#fff var(--task-progress),rgba(255,255,255,.2) 0);position:relative;box-shadow:0 8px 25px rgba(38,20,95,.15)}
-        .study-task-ring:before{content:"";position:absolute;inset:9px;border-radius:50%;background:#755bd1}.study-task-ring-inner{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px}.study-task-ring-inner strong{font-size:31px}.study-task-ring-inner span{font-size:9px;font-weight:800;letter-spacing:1.2px;opacity:.82}.study-task-ring-wrap>p{margin:12px 0 0;font-size:11px;color:rgba(255,255,255,.86);text-align:center}
-        .progress-study-hours{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-top:22px;padding:17px 19px;border-radius:13px;background:#fff5f5;border:1px solid #f6d7dc;color:#7d2635}.progress-study-hours span{font-size:13px;font-weight:700}.progress-study-hours strong{font-size:20px;font-variant-numeric:tabular-nums}
-        @media(max-width:650px){.study-hours-dashboard{grid-template-columns:1fr;padding:22px}.study-task-ring-wrap{flex-direction:row;gap:16px;justify-content:flex-start}.study-task-ring{width:112px;height:112px;flex:none}.study-task-ring:before{inset:7px}.study-task-ring-inner strong{font-size:24px}.study-task-ring-wrap>p{text-align:left}}
-      `}</style>
-
-      {/* PERMANENT ICON RAIL */}
-      <div className="sidebar-rail">
-        <button
-          className="rail-menu-button"
-          onClick={() => setMenuOpen(!menuOpen)}
-          aria-label="Toggle menu"
-          title="Open menu"
-        >
-          ☰
-        </button>
-
-        {navigation.map(item => (
-          <button
-            key={item.name}
-            className={`rail-icon ${
-              activePage === item.name ? 'rail-active' : ''
-            }`}
-            title={item.name}
-            aria-label={item.name}
-            onClick={() => openPage(item.name)}
-          >
-            {item.icon}
-          </button>
-        ))}
-      </div>
-
-      {/* MENU OVERLAY */}
-      {menuOpen && (
-        <div
-          className="menu-overlay"
-          onClick={() => setMenuOpen(false)}
-        />
-      )}
-
-      {/* SLIDING SIDEBAR */}
-      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-        <div className="sidebar-header">
-          <h2 className="logo">✦ StudentAI</h2>
-
-          <button
-            className="close-menu"
-            onClick={() => setMenuOpen(false)}
-            aria-label="Close menu"
-          >
-            ×
-          </button>
+      {/* SIDEBAR (desktop) */}
+      <aside className="side">
+        <div className="side-brand">
+          <LogoMark />
+          <div>
+            <strong>StudentAI</strong>
+            <small>Study planner</small>
+          </div>
         </div>
 
-        <p className="menu-label">WORKSPACE</p>
-
-        <nav>
+        <p className="side-label">MENU</p>
+        <nav className="side-nav">
           {navigation.map(item => (
             <button
               key={item.name}
-              className={activePage === item.name ? 'active' : ''}
+              type="button"
+              className={`side-link${activePage === item.name ? ' active' : ''}`}
               onClick={() => openPage(item.name)}
             >
-              <span className="nav-icon">{item.icon}</span>
+              <span className="side-icon">{item.icon}</span>
               <span>{item.name}</span>
             </button>
           ))}
         </nav>
 
-        <div className="sidebar-bottom">
-          <p>YOUR PERSONAL</p>
-          <h3>Growth Partner ✨</h3>
-          <small>Learn better. Grow every day.</small>
+        <div className="side-today">
+          <div className="side-today-top"><span>Today</span><b>{dtTodayDone}/{dtTodayTasks.length} done</b></div>
+          <div className="side-bar"><div style={{ width: `${sideTodayPercent}%` }} /></div>
+          <small>{studyHoursText} studied in total</small>
         </div>
       </aside>
 
+      {/* BOTTOM NAVIGATION (phones only) */}
+      <nav className="bottom-nav" aria-label="Main navigation">
+        {navigation.map(item => (
+          <button
+            key={item.name}
+            type="button"
+            className={activePage === item.name ? 'active' : ''}
+            aria-label={item.name}
+            onClick={() => openPage(item.name)}
+          >
+            <span className="bottom-nav-icon">{item.icon}</span>
+            <span className="bottom-nav-label">{item.short}</span>
+          </button>
+        ))}
+      </nav>
+
       {/* MAIN CONTENT */}
-      <main className={`main ${menuOpen ? 'main-expanded' : ''}`}>
+      <main className="main">
 
         {/* TOP HEADER */}
-        <header className="topbar">
-          <div className="topbar-left">
-            <span>My Workspace</span>
+        <header className="page-header">
+          <div className="page-header-text">
+            <LogoMark className="logo-mark-sm header-logo" />
+            <div>
+              <h1>{activePage === 'Dashboard' ? <>{greeting}<span className="greet-name">, Student</span></> : pageMeta[activePage].title}</h1>
+              <p>{pageMeta[activePage].sub}</p>
+            </div>
           </div>
 
-          <div className="topbar-right">
+          <div className="page-header-actions">
             {/* CALENDAR */}
             <div className="calendar-wrapper">
               <button
@@ -1230,20 +1260,42 @@ function App() {
               )}
             </div>
 
-            <div className="profile">👤 Student</div>
+            <div className="theme-wrapper">
+              <button
+                type="button"
+                className="theme-trigger"
+                aria-label="Change theme"
+                title="Change theme"
+                onClick={() => setThemeMenuOpen(open => !open)}
+              >
+                <NavIcon name="palette" />
+              </button>
+              {themeMenuOpen && (
+                <>
+                  <div className="popup-backdrop" onClick={() => setThemeMenuOpen(false)} />
+                  <div className="theme-menu">
+                    <p>Choose theme</p>
+                    {THEMES.map(item => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`theme-option${theme === item.id ? ' active' : ''}`}
+                        onClick={() => { setTheme(item.id); setThemeMenuOpen(false) }}
+                      >
+                        <span className="theme-swatch" style={{ background: item.swatch }} />
+                        {item.name}
+                        {theme === item.id && <i>✓</i>}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="profile">👤<span className="profile-name"> Student</span></div>
           </div>
         </header>
 
-        {/* WELCOME SECTION */}
-        <section className="welcome">
-          <div>
-            <p className="eyebrow">YOUR PERSONAL STUDY SPACE</p>
-            <h1>Welcome back! 👋</h1>
-            <p>Let's make today productive and meaningful.</p>
-          </div>
-
-          <div className="welcome-icon">✦</div>
-        </section>
 
         {/* DASHBOARD PAGE */}
         {activePage === 'Dashboard' && (
@@ -1727,17 +1779,23 @@ function App() {
 
         {/* AI ASSISTANT PAGE */}
         {activePage === 'AI Assistant' && (
-          <section className="panel">
-            <h2>AI Assistant</h2>
-            <p>Your personal AI assistant will be added here.</p>
+          <section className="ai-page">
+            <div className="ai-card">
+              <span className="ai-orb"><NavIcon name="ai" /></span>
+              <h2>AI Assistant is coming soon</h2>
+              <p>Soon you will be able to ask doubts, get a study plan and summarise your notes right here.</p>
+              <div className="ai-features">
+                <span>💬 Ask a doubt</span>
+                <span>🗓️ Make a study plan</span>
+                <span>📝 Summarise notes</span>
+              </div>
+            </div>
           </section>
         )}
 
         {/* STUDY CENTRE PAGE */}
         {activePage === 'Study Centre' && (
-          <section className="panel">
-            <h2>Study Centre</h2>
-            <p>Your study materials and timetable will be available here.</p>
+          <section className="study-page">
             <div className="study-tools-grid">
               <div className="study-tool-card">
                 <div className="study-tool-icon">⏱</div>
@@ -1770,7 +1828,7 @@ function App() {
                 </div>
                 <div className="tt-header-right">
                   <div className="tt-summary"><small>Planned per week</small><strong>{timetable.length ? formatDuration(ttTotalMinutes) : '0h'}</strong></div>
-                  <button type="button" className="tt-add-btn" onClick={() => { setEditingTimetableId(null); setTimetableDraft({ day: selectedTimetableDay, subject: '', start: '09:00', end: '10:00', color: '#7055d5', note: '' }); setShowTimetableForm(value => !value); scrollToTimetableForm() }}>{showTimetableForm ? '× Close' : '+ Add Time Slot'}</button>
+                  <button type="button" className="tt-add-btn" onClick={() => { setEditingTimetableId(null); setTimetableDraft({ day: selectedTimetableDay, subject: '', start: '09:00', end: '10:00', color: '#2563eb', note: '' }); setShowTimetableForm(value => !value); scrollToTimetableForm() }}>{showTimetableForm ? '× Close' : '+ Add Time Slot'}</button>
                 </div>
               </div>
 
@@ -2077,7 +2135,47 @@ function App() {
           </section>
         )}
 
-        
+        {stopwatchOpen && (
+          <section
+            className={`floating-stopwatch${stopwatchFullscreen ? ' stopwatch-fullscreen' : ''}`}
+            style={stopwatchFullscreen ? undefined : { left: `${stopwatchPosition.x}px`, top: `${stopwatchPosition.y}px` }}
+            aria-label="Floating stopwatch"
+          >
+            <div
+              className="stopwatch-titlebar"
+              onPointerDown={event => {
+                if (stopwatchFullscreen) return
+                event.currentTarget.setPointerCapture(event.pointerId)
+                const rect = event.currentTarget.parentElement.getBoundingClientRect()
+                setStopwatchDragOffset({ x: event.clientX - rect.left, y: event.clientY - rect.top })
+              }}
+              onPointerMove={event => {
+                if (!stopwatchDragOffset || stopwatchFullscreen) return
+                setStopwatchPosition({
+                  x: Math.max(0, Math.min(window.innerWidth - 300, event.clientX - stopwatchDragOffset.x)),
+                  y: Math.max(0, Math.min(window.innerHeight - 180, event.clientY - stopwatchDragOffset.y)),
+                })
+              }}
+              onPointerUp={() => setStopwatchDragOffset(null)}
+              onPointerCancel={() => setStopwatchDragOffset(null)}
+            >
+              <span>⏱ Study Stopwatch</span>
+              <div className="stopwatch-window-actions">
+                <button type="button" title={stopwatchFullscreen ? 'Exit full screen' : 'Full screen'} onPointerDown={event => event.stopPropagation()} onClick={() => setStopwatchFullscreen(value => !value)}>{stopwatchFullscreen ? '↙' : '⛶'}</button>
+                <button type="button" title="Close stopwatch" onPointerDown={event => event.stopPropagation()} onClick={() => { setStopwatchOpen(false); setStopwatchFullscreen(false); setStopwatchDragOffset(null) }}>×</button>
+              </div>
+            </div>
+            <div className="stopwatch-content">
+              <div className="stopwatch-time">{String(Math.floor(stopwatchElapsed / 3600)).padStart(2, '0')}:{String(Math.floor((stopwatchElapsed % 3600) / 60)).padStart(2, '0')}:{String(stopwatchElapsed % 60).padStart(2, '0')}</div>
+              <div className="stopwatch-controls">
+                <button type="button" className="stopwatch-start" onClick={() => setStopwatchRunning(value => !value)}>{stopwatchRunning ? 'Pause' : 'Start'}</button>
+                <button type="button" className="stopwatch-reset" onClick={() => { setStopwatchRunning(false); setStopwatchElapsed(0) }}>Reset</button>
+              </div>
+              <p className="stopwatch-hint">Drag this top bar to move the stopwatch.</p>
+            </div>
+          </section>
+        )}
+
         <footer>
           Made for your growth. One day at a time. ✨
         </footer>
