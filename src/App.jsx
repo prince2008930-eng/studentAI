@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import './App.css'
-
+import { Analytics } from '@vercel/analytics/react'
 const STORAGE_KEY = 'studentai_tasks_v1'
 const ADDITIONAL_STORAGE_KEY = 'studentai_additional_tasks_v1'
 
@@ -2175,7 +2175,7 @@ function App() {
             </div>
           </section>
         )}
-
+        <Analytics />
         <footer>
           Made for your growth. One day at a time. ✨
         </footer>
