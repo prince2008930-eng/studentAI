@@ -1,15 +1,14 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import './App.css'
-import { Analytics } from '@vercel/analytics/react'
+
 const STORAGE_KEY = 'studentai_tasks_v1'
 const ADDITIONAL_STORAGE_KEY = 'studentai_additional_tasks_v1'
 
 const THEMES = [
-  { id: 'ocean', name: 'Ocean', swatch: '#2563eb' },
-  { id: 'violet', name: 'Violet', swatch: '#7c3aed' },
-  { id: 'rose', name: 'Rose', swatch: '#e11d48' },
-  { id: 'forest', name: 'Forest', swatch: '#15803d' },
-  { id: 'midnight', name: 'Midnight', swatch: 'linear-gradient(135deg, #0f172a 50%, #7aa7ff 50%)' },
+  { id: 'aurora', name: 'Aurora', swatch: 'linear-gradient(135deg, #8b5cf6, #06b6d4)' },
+  { id: 'sunset', name: 'Sunset', swatch: 'linear-gradient(135deg, #f43f5e, #f59e0b)' },
+  { id: 'emerald', name: 'Emerald', swatch: 'linear-gradient(135deg, #10b981, #06b6d4)' },
+  { id: 'daylight', name: 'Daylight', swatch: 'linear-gradient(135deg, #ffffff 45%, #7c6bff 45%)' },
 ]
 
 const NAV_ICON_PATHS = {
@@ -80,6 +79,114 @@ function LogoMark({ className = '' }) {
         <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
       </svg>
     </span>
+  )
+}
+
+function DashboardTaskItem({ task, onComplete }) {
+  const [dragX, setDragX] = useState(0)
+  const [threshold, setThreshold] = useState(80)
+  const [isDragging, setIsDragging] = useState(false)
+  const dragRef = useRef(null)
+
+  const readyToComplete = dragX >= threshold
+
+  function handlePointerDown(event) {
+    if (task.done) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const width = event.currentTarget.offsetWidth
+    const nextThreshold = Math.min(105, Math.max(68, Math.round(width * 0.25)))
+    setThreshold(nextThreshold)
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      width,
+      threshold: nextThreshold,
+      lastDx: 0,
+      active: false,
+    }
+  }
+
+  function handlePointerMove(event) {
+    const state = dragRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    const dx = event.clientX - state.startX
+    const dy = event.clientY - state.startY
+
+    if (!state.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        dragRef.current = null
+        return
+      }
+      if (dx > 6 && dx > Math.abs(dy)) {
+        state.active = true
+        setIsDragging(true)
+        try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* ignore */ }
+      } else {
+        return
+      }
+    }
+
+    const maxSlide = Math.max(130, state.width * 0.55)
+    const clampedDx = Math.max(0, Math.min(maxSlide, dx))
+    state.lastDx = clampedDx
+    setDragX(clampedDx)
+  }
+
+  function finishDrag(event) {
+    const state = dragRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    const completed = state.active && state.lastDx >= state.threshold
+    dragRef.current = null
+    setIsDragging(false)
+    setDragX(0)
+    if (completed) onComplete(task.id)
+  }
+
+  return (
+    <li className={`dash-task${task.done ? ' done' : ''}${isDragging ? ' dragging' : ''}${readyToComplete ? ' ready' : ''}`}>
+      {!task.done && dragX > 0 && (
+        <div
+          className={`dash-task-reveal${readyToComplete ? ' ready' : ''}`}
+          aria-hidden="true"
+          style={{ width: `${dragX}px` }}
+        >
+          <span>{readyToComplete ? '✓ Done' : '→'}</span>
+        </div>
+      )}
+      <div
+        className="dash-task-front"
+        style={dragX ? { transform: `translateX(${dragX}px)` } : undefined}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        tabIndex={task.done ? undefined : 0}
+        role={task.done ? undefined : 'button'}
+        aria-label={task.done ? undefined : `Slide right to complete ${task.title}`}
+        onKeyDown={task.done ? undefined : event => {
+          if (event.key === 'ArrowRight') {
+            event.preventDefault()
+            onComplete(task.id)
+          }
+        }}
+      >
+        <div className="dash-task-left">
+          <span className={task.done ? 'dash-task-check' : 'dash-task-circle'} aria-hidden="true">
+            {task.done ? '✓' : ''}
+          </span>
+          <span className="dash-task-title">{task.title}</span>
+        </div>
+        <div className="dash-task-right">
+          {task.done ? (
+            <span className="dash-task-done-pill">Completed</span>
+          ) : (
+            <span className="dash-task-slide-hint">Slide →</span>
+          )}
+          <span className="dash-task-subject">{task.subject || 'General'}</span>
+        </div>
+      </div>
+    </li>
   )
 }
 
@@ -332,8 +439,8 @@ function App() {
   const [theme, setTheme] = useState(() => {
     try {
       const saved = localStorage.getItem('studentai_theme_v1')
-      return THEMES.some(item => item.id === saved) ? saved : 'ocean'
-    } catch { return 'ocean' }
+      return THEMES.some(item => item.id === saved) ? saved : 'aurora'
+    } catch { return 'aurora' }
   })
   const [themeMenuOpen, setThemeMenuOpen] = useState(false)
   useEffect(() => {
@@ -351,9 +458,7 @@ function App() {
   const [newTaskSubject, setNewTaskSubject] = useState('')
   const [taskDate, setTaskDate] = useState(getTodayString)
   const [selectedTaskDates, setSelectedTaskDates] = useState([])
-  const [taskCalendarOpen, setTaskCalendarOpen] = useState(false)
   const [taskCalendarMonth, setTaskCalendarMonth] = useState(() => new Date())
-  const [showTaskForm, setShowTaskForm] = useState(false)
   const [expandedTaskGroups, setExpandedTaskGroups] = useState({})
   const [openTaskMenu, setOpenTaskMenu] = useState(null)
   const [editingDailyGroup, setEditingDailyGroup] = useState(null)
@@ -406,39 +511,79 @@ function App() {
     setStudySessionSeconds(0)
   }
 
-  // Simple saved reminders
-  const [showReminderForm, setShowReminderForm] = useState(false)
-  const [reminderText, setReminderText] = useState('')
-  const [reminderDateTime, setReminderDateTime] = useState('')
-  const [reminders, setReminders] = useState(() => {
-    try {
-      const saved = localStorage.getItem('studentai_reminders_v1')
-      const parsed = saved ? JSON.parse(saved) : []
-      return Array.isArray(parsed) ? parsed : []
-    } catch { return [] }
-  })
+  // Stopwatch & Focus Timer page
+  const [swMode, setSwMode] = useState('timer')
+  const [swTargetSeconds, setSwTargetSeconds] = useState(25 * 60)
+  const [swRemainingSeconds, setSwRemainingSeconds] = useState(25 * 60)
+  const [swElapsedSeconds, setSwElapsedSeconds] = useState(0)
+  const [swRunning, setSwRunning] = useState(false)
+  const [swFinished, setSwFinished] = useState(false)
+  const [swFocusMode, setSwFocusMode] = useState(false)
+  const [swLabel, setSwLabel] = useState('')
+  const [swStudiedSeconds, setSwStudiedSeconds] = useState(0)
 
   useEffect(() => {
-    try { localStorage.setItem('studentai_reminders_v1', JSON.stringify(reminders)) }
-    catch (error) { console.error('Could not save reminders:', error) }
-  }, [reminders])
+    if (!swRunning) return undefined
+    const interval = window.setInterval(() => {
+      setSwStudiedSeconds(value => value + 1)
+      if (swMode === 'timer') {
+        setSwRemainingSeconds(prev => {
+          if (prev <= 1) {
+            setSwRunning(false)
+            setSwFinished(true)
+            return 0
+          }
+          return prev - 1
+        })
+      } else {
+        setSwElapsedSeconds(prev => prev + 1)
+      }
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [swRunning, swMode])
 
-  function saveReminder(event) {
-    event.preventDefault()
-    if (!reminderText.trim() || !reminderDateTime) return
-    setReminders(prev => [...prev, { id: `${Date.now()}`, text: reminderText.trim(), at: reminderDateTime }].sort((a, b) => a.at.localeCompare(b.at)))
-    setReminderText('')
-    setReminderDateTime('')
-    setShowReminderForm(false)
+  useEffect(() => {
+    if (!swFocusMode) return undefined
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setSwFocusMode(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [swFocusMode])
+
+  function setTimerParts(hours, minutes, seconds) {
+    const safeH = Math.max(0, Math.min(12, Number(hours) || 0))
+    const safeM = Math.max(0, Math.min(59, Number(minutes) || 0))
+    const safeS = Math.max(0, Math.min(59, Number(seconds) || 0))
+    const total = safeH * 3600 + safeM * 60 + safeS
+    setSwRunning(false)
+    setSwFinished(false)
+    setSwTargetSeconds(total)
+    setSwRemainingSeconds(total)
   }
 
-  // Floating stopwatch for Study Centre
-  const [stopwatchOpen, setStopwatchOpen] = useState(false)
-  const [stopwatchRunning, setStopwatchRunning] = useState(false)
-  const [stopwatchElapsed, setStopwatchElapsed] = useState(0)
-  const [stopwatchFullscreen, setStopwatchFullscreen] = useState(false)
-  const [stopwatchPosition, setStopwatchPosition] = useState(() => ({ x: window.innerWidth > 900 ? 280 : 16, y: 110 }))
-  const [stopwatchDragOffset, setStopwatchDragOffset] = useState(null)
+  function applyTimerPreset(totalMinutes) {
+    setTimerParts(Math.floor(totalMinutes / 60), totalMinutes % 60, 0)
+  }
+
+  function switchSwMode(nextMode) {
+    setSwRunning(false)
+    setSwFinished(false)
+    setSwMode(nextMode)
+  }
+
+  function resetStopwatchPage() {
+    setSwRunning(false)
+    setSwFinished(false)
+    if (swMode === 'timer') setSwRemainingSeconds(swTargetSeconds)
+    else setSwElapsedSeconds(0)
+  }
+
+  function saveFocusSessionToProgress() {
+    if (swRunning || swStudiedSeconds <= 0) return
+    setStudyTotalSeconds(total => total + swStudiedSeconds)
+    setSwStudiedSeconds(0)
+  }
 
   // Calculator
   const [calcExpr, setCalcExpr] = useState('')
@@ -596,15 +741,6 @@ function App() {
     if (window.confirm('Delete this timetable slot?')) setTimetable(prev => prev.filter(slot => slot.id !== id))
   }
 
-  // Stopwatch clock: elapsed time is measured in seconds
-  useEffect(() => {
-    if (!stopwatchRunning) return undefined
-    const timer = window.setInterval(() => {
-      setStopwatchElapsed(value => value + 1)
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [stopwatchRunning])
-
   // Save normal tasks and additional tasks separately
   useEffect(() => {
     try {
@@ -674,19 +810,29 @@ function App() {
       }))
     )
 
+    const savedIncludesToday = selectedTaskDates.includes(getTodayString())
     setTasks(prev => [...prev, ...newTasks])
     setNewTask('')
     setTaskDrafts([])
     setNewTaskSubject('')
     setSelectedTaskDates([])
-    setTaskCalendarOpen(false)
-    setShowTaskForm(false)
+    setShowAllDailyTasks(!savedIncludesToday)
+    setActivePage('Daily Tasks')
+    window.scrollTo({ top: 0 })
   }
 
   function toggleTask(id) {
     setTasks(prev =>
       prev.map(task =>
         task.id === id ? { ...task, done: !task.done } : task
+      )
+    )
+  }
+
+  function completeTask(id) {
+    setTasks(prev =>
+      prev.map(task =>
+        task.id === id ? { ...task, done: true } : task
       )
     )
   }
@@ -1058,12 +1204,44 @@ function App() {
   const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const pageMeta = {
     Dashboard: { title: `${greeting}, Student`, sub: todayLong },
+    Stopwatch: { title: 'Stopwatch & Focus', sub: 'Set your timer and study distraction-free' },
     'Daily Tasks': { title: 'Daily Tasks', sub: 'Plan, track and finish your tasks' },
+    'New Task': { title: 'Add New Task', sub: 'Choose dates, subject and write your tasks' },
     'AI Assistant': { title: 'AI Assistant', sub: 'Your personal study helper' },
-    'Study Centre': { title: 'Study Centre', sub: 'Stopwatch and weekly timetable' },
+    'Study Centre': { title: 'Study Centre', sub: 'Weekly study timetable' },
     Progress: { title: 'Progress', sub: 'See how consistent you have been' },
     Calculator: { title: 'Calculator', sub: 'Scientific calculator with history' },
   }
+  const weekStart = new Date()
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
+  const weekOverview = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(weekStart)
+    day.setDate(weekStart.getDate() + index)
+    const key = formatDateKey(day)
+    const dayTasks = tasks.filter(task => task.date === key)
+    const done = dayTasks.filter(task => task.done).length
+    return {
+      key,
+      label: day.toLocaleDateString('en-US', { weekday: 'short' }),
+      date: day.getDate(),
+      total: dayTasks.length,
+      done,
+      pct: dayTasks.length ? Math.round((done / dayTasks.length) * 100) : 0,
+      isToday: key === todayString,
+    }
+  })
+  const weekTotal = weekOverview.reduce((sum, day) => sum + day.total, 0)
+  const weekDone = weekOverview.reduce((sum, day) => sum + day.done, 0)
+  const heroTitle = selectedTasks.length === 0
+    ? 'A clear day ahead'
+    : remaining === 0
+      ? 'All tasks done!'
+      : `${remaining} ${remaining === 1 ? 'task' : 'tasks'} left`
+  const heroText = selectedTasks.length === 0
+    ? 'Add your first task and start building your streak.'
+    : remaining === 0
+      ? 'Great work. Take a short break or plan the next day.'
+      : `You have finished ${completed} of ${selectedTasks.length}. Keep the momentum going!`
   const sideTodayPercent = dtTodayTasks.length ? Math.round((dtTodayDone / dtTodayTasks.length) * 100) : 0
 
   function openPage(page) {
@@ -1071,6 +1249,45 @@ function App() {
     setThemeMenuOpen(false)
     window.scrollTo({ top: 0 })
   }
+
+  function openNewTaskPage() {
+    setSelectedTaskDates([todayString])
+    setTaskCalendarMonth(new Date())
+    setNewTask('')
+    setTaskDrafts([])
+    setNewTaskSubject('')
+    openPage('New Task')
+  }
+
+  function cancelNewTaskPage() {
+    setNewTask('')
+    setTaskDrafts([])
+    setNewTaskSubject('')
+    setSelectedTaskDates([])
+    openPage('Daily Tasks')
+  }
+
+  const tomorrowDate = new Date()
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1)
+  const tomorrowString = formatDateKey(tomorrowDate)
+  const quickSubjects = Array.from(
+    new Set([
+      ...tasks.map(task => (task.subject || '').trim()).filter(Boolean),
+      'Mathematics',
+      'Physics',
+      'Chemistry',
+      'English',
+    ])
+  ).slice(0, 6)
+  const pendingTaskCount = taskDrafts.length + (newTask.trim() ? 1 : 0)
+  const swHours = Math.floor(swTargetSeconds / 3600)
+  const swMinutes = Math.floor((swTargetSeconds % 3600) / 60)
+  const swSeconds = swTargetSeconds % 60
+  const swDisplaySeconds = swMode === 'timer' ? swRemainingSeconds : swElapsedSeconds
+  const swRingProgress = swMode === 'timer' && swTargetSeconds > 0
+    ? Math.min(100, Math.round(((swTargetSeconds - swRemainingSeconds) / swTargetSeconds) * 100))
+    : 0
+  const swCanStart = swMode === 'stopwatch' || swRemainingSeconds > 0
 
   return (
     <div className="app">
@@ -1091,7 +1308,7 @@ function App() {
             <button
               key={item.name}
               type="button"
-              className={`side-link${activePage === item.name ? ' active' : ''}`}
+              className={`side-link${activePage === item.name || (item.name === 'Daily Tasks' && activePage === 'New Task') || (item.name === 'Dashboard' && activePage === 'Stopwatch') ? ' active' : ''}`}
               onClick={() => openPage(item.name)}
             >
               <span className="side-icon">{item.icon}</span>
@@ -1113,7 +1330,7 @@ function App() {
           <button
             key={item.name}
             type="button"
-            className={activePage === item.name ? 'active' : ''}
+            className={activePage === item.name || (item.name === 'Daily Tasks' && activePage === 'New Task') || (item.name === 'Dashboard' && activePage === 'Stopwatch') ? 'active' : ''}
             aria-label={item.name}
             onClick={() => openPage(item.name)}
           >
@@ -1292,7 +1509,7 @@ function App() {
               )}
             </div>
 
-            <div className="profile">👤<span className="profile-name"> Student</span></div>
+            <div className="profile"><span className="avatar">S</span><span className="profile-name">Student</span></div>
           </div>
         </header>
 
@@ -1300,7 +1517,54 @@ function App() {
         {/* DASHBOARD PAGE */}
         {activePage === 'Dashboard' && (
           <>
-            <section className="dash-stats">
+          <div className="bento">
+            <section className="hero-card">
+              <div className="hero-copy">
+                <span className="hero-eyebrow">{selectedDate === todayString ? "TODAY'S FOCUS" : formattedDate.toUpperCase()}</span>
+                <h2>{heroTitle}</h2>
+                <p>{heroText}</p>
+                <div className="hero-chips">
+                  <span>🔥 {studyStreak}-day streak</span>
+                  <span>⏱ {studyHoursText} studied</span>
+                  <span>✅ {completed}/{selectedTasks.length} done</span>
+                </div>
+                <div className="hero-actions">
+                  <button
+                    type="button"
+                    className="hero-btn primary"
+                    onClick={openNewTaskPage}
+                  >
+                    + Add Task
+                  </button>
+                  <button type="button" className="hero-btn ghost" onClick={() => openPage('Study Centre')}>Study Centre</button>
+                </div>
+              </div>
+              <div className="hero-ring" style={{ '--task-progress': `${progress}%` }}>
+                <div className="hero-ring-inner">
+                  <strong>{progress}%</strong>
+                  <span>complete</span>
+                </div>
+              </div>
+            </section>
+
+            <section className={`timer-card${studyRunning ? ' running' : ''}`}>
+              <div className="timer-top">
+                <span className="timer-eyebrow"><i className="timer-dot" /> STUDY TIMER</span>
+                <span className="timer-total">Total {formatStudyTime(studyTotalSeconds)}</span>
+              </div>
+              <div className="study-session-clock">{formatStudyTime(studySessionSeconds)}</div>
+              <div className="study-hours-controls">
+                <button type="button" className="study-hours-start" onClick={() => setStudyRunning(value => !value)}>
+                  {studyRunning ? 'Stop' : 'Start'}
+                </button>
+                <button type="button" className="dash-timer-save" onClick={addStudySessionToProgress} disabled={studyRunning || studySessionSeconds === 0}>
+                  Add to Progress
+                </button>
+              </div>
+              <p className="timer-note">Start when you begin, stop when you finish, then save the session.</p>
+            </section>
+
+            <section className="stat-row">
               <div className="dash-stat">
                 <span className="dash-stat-icon dash-icon-purple">📋</span>
                 <div><small>Total tasks</small><strong>{selectedTasks.length}</strong></div>
@@ -1319,330 +1583,312 @@ function App() {
               </div>
             </section>
 
-            <section className="dash-grid">
-              <div className="dash-card dash-tasks">
-                <div className="dash-card-head">
-                  <div>
-                    <h2>{selectedDate === todayString ? "Today's Tasks" : 'Tasks'}</h2>
-                    <p>{formattedDate}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="dash-add-btn"
-                    onClick={() => { setActivePage('Daily Tasks'); setSelectedTaskDates([]); setTaskCalendarMonth(new Date()); setTaskCalendarOpen(false); setShowTaskForm(true) }}
-                  >
-                    + Add Task
-                  </button>
-                </div>
-
-                <div className="dash-progress-line">
-                  <div className="dash-progress-track"><div className="dash-progress-fill" style={{ width: `${progress}%` }} /></div>
-                  <span>{progress}%</span>
-                </div>
-
-                {selectedTasks.length === 0 ? (
-                  <div className="dash-empty">
-                    <span>🎯</span>
-                    <p>No tasks for this day yet.</p>
-                    <small>Add a task to start building your streak.</small>
-                  </div>
-                ) : (
-                  <ul className="dash-task-list">
-                    {selectedTasks.slice(0, 6).map(task => (
-                      <li key={task.id} className={task.done ? 'dash-task done' : 'dash-task'}>
-                        <label>
-                          <input type="checkbox" checked={task.done} onChange={() => toggleTask(task.id)} />
-                          <span className="dash-task-title">{task.title}</span>
-                        </label>
-                        <span className="dash-task-subject">{task.subject || 'General'}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {selectedTasks.length > 6 && (
-                  <button type="button" className="dash-more-link" onClick={() => setActivePage('Daily Tasks')}>
-                    + {selectedTasks.length - 6} more tasks →
-                  </button>
-                )}
-              </div>
-
-              <div className="dash-side">
-                <div className="dash-timer">
-                  <span className="study-hours-eyebrow">STUDY TIMER</span>
-                  <div className="study-session-clock">{formatStudyTime(studySessionSeconds)}</div>
-                  <div className="study-hours-controls">
-                    <button type="button" className="study-hours-start" onClick={() => setStudyRunning(value => !value)}>
-                      {studyRunning ? 'Stop' : 'Start'}
-                    </button>
-                    <button type="button" className="dash-timer-save" onClick={addStudySessionToProgress} disabled={studyRunning || studySessionSeconds === 0}>
-                      Add to Progress
-                    </button>
-                  </div>
-                  <p className="dash-timer-note">Total added: <b>{formatStudyTime(studyTotalSeconds)}</b></p>
-                </div>
-
-                <div className="dash-card dash-ring-card">
-                  <div className="dash-ring" style={{ '--task-progress': `${progress}%` }}>
-                    <div className="dash-ring-inner"><strong>{progress}%</strong></div>
-                  </div>
-                  <div>
-                    <h3>Task completion</h3>
-                    <p>{completed} of {selectedTasks.length} tasks done</p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section className="quick-actions-section">
-              <div className="quick-actions-heading">
+            <section className="glass-card tasks-card">
+              <div className="card-head">
                 <div>
-                  <span className="quick-actions-eyebrow">MAKE YOUR NEXT MOVE</span>
-                  <h2>Quick Actions</h2>
-                  <p>Small steps, steady progress.</p>
+                  <h2>{selectedDate === todayString ? "Today's Tasks" : 'Tasks'}</h2>
+                  <p>{formattedDate}</p>
                 </div>
-              </div>
-
-              <div className="quick-actions-grid">
-                <button type="button" className="quick-action-card add-task-action" onClick={() => { setActivePage('Daily Tasks'); setSelectedTaskDates([]); setTaskCalendarMonth(new Date()); setTaskCalendarOpen(false); setShowTaskForm(true); }}>
-                  <span className="quick-action-icon">＋</span>
-                  <span className="quick-action-title">Add New Task</span>
-                  <span className="quick-action-description">Add a task, choose dates and organise it by subject.</span>
-                  <span className="quick-action-link">Create a task <b>→</b></span>
-                </button>
-
-                <button type="button" className="quick-action-card progress-action" onClick={() => setActivePage('Progress')}>
-                  <span className="quick-action-icon">◔</span>
-                  <span className="quick-action-title">Progress</span>
-                  <span className="quick-action-description">Review your completed tasks and recorded study hours.</span>
-                  <span className="quick-action-link">View progress <b>→</b></span>
-                </button>
-
-                <button type="button" className="quick-action-card track-study-action" onClick={() => { setActivePage('Study Centre'); setStopwatchOpen(true); }}>
-                  <span className="quick-action-icon">⏱</span>
-                  <span className="quick-action-title">Track Your Study</span>
-                  <span className="quick-action-description">Open your study tools and weekly timetable.</span>
-                  <span className="quick-action-link">Open Study Centre <b>→</b></span>
+                <button
+                  type="button"
+                  className="dash-add-btn"
+                  onClick={openNewTaskPage}
+                >
+                  + Add Task
                 </button>
               </div>
-              {showReminderForm && (
-                <form className="quick-reminder-form" onSubmit={saveReminder}>
-                  <div className="quick-reminder-form-heading">
-                    <div><h3>Create a reminder</h3><p>Choose what you need to remember and when.</p></div>
-                    <button type="button" aria-label="Close reminder form" onClick={() => setShowReminderForm(false)}>×</button>
-                  </div>
-                  <input value={reminderText} onChange={event => setReminderText(event.target.value)} placeholder="e.g. Revise Chemistry" required />
-                  <input type="datetime-local" value={reminderDateTime} onChange={event => setReminderDateTime(event.target.value)} required />
-                  <button type="submit" className="quick-reminder-save">Save Reminder</button>
-                  {reminders.length > 0 && (
-                    <div className="quick-reminder-list">
-                      <strong>Saved reminders</strong>
-                      {reminders.map(reminder => (
-                        <div className="quick-reminder-item" key={reminder.id}>
-                          <span><b>{reminder.text}</b><small>{new Date(reminder.at).toLocaleString()}</small></span>
-                          <button type="button" aria-label={`Delete ${reminder.text}`} onClick={() => setReminders(prev => prev.filter(item => item.id !== reminder.id))}>×</button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </form>
+
+              <div className="dash-progress-line">
+                <div className="dash-progress-track"><div className="dash-progress-fill" style={{ width: `${progress}%` }} /></div>
+                <span>{progress}%</span>
+              </div>
+
+              {selectedTasks.length === 0 ? (
+                <div className="dash-empty">
+                  <span>🎯</span>
+                  <p>No tasks for this day yet.</p>
+                  <small>Add a task to start building your streak.</small>
+                </div>
+              ) : (
+                <ul className="dash-task-list">
+                  {selectedTasks.slice(0, 6).map(task => (
+                    <DashboardTaskItem key={task.id} task={task} onComplete={completeTask} />
+                  ))}
+                </ul>
+              )}
+
+              {selectedTasks.length > 6 && (
+                <button type="button" className="dash-more-link" onClick={() => openPage('Daily Tasks')}>
+                  + {selectedTasks.length - 6} more tasks →
+                </button>
               )}
             </section>
-          </>
+
+            <section className="glass-card week-card">
+              <div className="card-head">
+                <div>
+                  <h2>This week</h2>
+                  <p>Tap a day to see its tasks</p>
+                </div>
+                <span className="week-badge">{weekDone}/{weekTotal} tasks</span>
+              </div>
+              <div className="week-strip">
+                {weekOverview.map(day => (
+                  <button
+                    type="button"
+                    key={day.key}
+                    className={`week-day${day.isToday ? ' today' : ''}${selectedDate === day.key ? ' selected' : ''}`}
+                    onClick={() => setSelectedDate(day.key)}
+                    title={day.total ? `${day.done} of ${day.total} tasks done` : 'No tasks'}
+                  >
+                    <span className="week-label">{day.label}</span>
+                    <span className="week-bar">
+                      <span className={day.total ? '' : 'empty'} style={{ height: `${day.total ? Math.max(day.pct, 10) : 8}%` }} />
+                    </span>
+                    <b>{day.date}</b>
+                    <small>{day.total ? `${day.done}/${day.total}` : '-'}</small>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+          </div>
+
+          <button
+            type="button"
+            className={`dash-sw-fab${swRunning ? ' running' : ''}`}
+            aria-label="Open Stopwatch and Focus Mode"
+            title="Stopwatch & Focus Mode"
+            onClick={() => openPage('Stopwatch')}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" />
+              <path d="M12 9v4l2.5 1.5M10 2h4M12 2v3" />
+            </svg>
+            <span>{swRunning ? formatStudyTime(swDisplaySeconds) : 'Stopwatch'}</span>
+          </button>
+        </>
+        )}
+
+        {/* STOPWATCH & FOCUS MODE PAGE */}
+        {activePage === 'Stopwatch' && (
+          <section className="sw-page">
+            <div className="sw-topbar">
+              <button type="button" className="nt-back-btn" onClick={() => openPage('Dashboard')}>
+                ← Back to Dashboard
+              </button>
+              <button
+                type="button"
+                className="sw-focus-btn"
+                onClick={() => setSwFocusMode(true)}
+              >
+                🎯 Focus Mode
+              </button>
+            </div>
+
+            <div className="sw-card">
+              <div className="sw-card-top">
+                <div className="dt-tabs sw-mode-tabs">
+                  <button type="button" className={swMode === 'timer' ? 'active' : ''} onClick={() => switchSwMode('timer')}>
+                    Set Timer
+                  </button>
+                  <button type="button" className={swMode === 'stopwatch' ? 'active' : ''} onClick={() => switchSwMode('stopwatch')}>
+                    Stopwatch
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  className="sw-label-input"
+                  value={swLabel}
+                  onChange={event => setSwLabel(event.target.value)}
+                  placeholder="Session goal (e.g. Physics Ch. 3)"
+                />
+              </div>
+
+              <div className="sw-stage">
+                <div
+                  className={`sw-ring${swRunning ? ' running' : ''}${swFinished ? ' finished' : ''}`}
+                  style={{ '--sw-progress': `${swMode === 'timer' ? swRingProgress : (swRunning ? 100 : 0)}%` }}
+                >
+                  <div className="sw-ring-inner">
+                    <span className="sw-status-tag">
+                      {swFinished ? 'TIME IS UP' : swRunning ? (swMode === 'timer' ? 'COUNTING DOWN' : 'RUNNING') : (swMode === 'timer' ? 'TIMER READY' : 'STOPWATCH')}
+                    </span>
+                    <div className="sw-clock">{formatStudyTime(swDisplaySeconds)}</div>
+                    {swLabel.trim() && <span className="sw-ring-goal">{swLabel.trim()}</span>}
+                  </div>
+                </div>
+
+                {swMode === 'timer' && (
+                  <div className="sw-setup">
+                    <div className="sw-presets">
+                      {[15, 25, 45, 60].map(mins => (
+                        <button
+                          type="button"
+                          key={mins}
+                          className={`nt-quick-chip${swTargetSeconds === mins * 60 ? ' active' : ''}`}
+                          onClick={() => applyTimerPreset(mins)}
+                        >
+                          {mins} min
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="sw-time-inputs">
+                      <label>
+                        <span>Hours</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="12"
+                          value={swHours}
+                          disabled={swRunning}
+                          onChange={event => setTimerParts(event.target.value, swMinutes, swSeconds)}
+                        />
+                      </label>
+                      <label>
+                        <span>Minutes</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="59"
+                          value={swMinutes}
+                          disabled={swRunning}
+                          onChange={event => setTimerParts(swHours, event.target.value, swSeconds)}
+                        />
+                      </label>
+                      <label>
+                        <span>Seconds</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="59"
+                          value={swSeconds}
+                          disabled={swRunning}
+                          onChange={event => setTimerParts(swHours, swMinutes, event.target.value)}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                <div className="sw-controls">
+                  <button
+                    type="button"
+                    className="sw-primary-btn"
+                    disabled={!swRunning && !swCanStart}
+                    onClick={() => {
+                      if (swFinished) resetStopwatchPage()
+                      setSwFinished(false)
+                      setSwRunning(value => !value)
+                    }}
+                  >
+                    {swRunning ? 'Pause' : swFinished ? 'Restart' : 'Start'}
+                  </button>
+                  <button type="button" className="new-task-cancel" onClick={resetStopwatchPage}>
+                    Reset
+                  </button>
+                  {swStudiedSeconds > 0 && (
+                    <button
+                      type="button"
+                      className="sw-save-btn"
+                      disabled={swRunning}
+                      onClick={saveFocusSessionToProgress}
+                    >
+                      + Save {formatStudyTime(swStudiedSeconds)} to Study Time
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {swFocusMode && (
+              <div className="sw-focus-overlay" role="dialog" aria-modal="true" aria-label="Focus mode">
+                <div className="sw-focus-head">
+                  <span className="sw-focus-pill">
+                    <i className={swRunning ? 'live' : ''} /> FOCUS MODE
+                  </span>
+                  <button type="button" className="sw-focus-exit" onClick={() => setSwFocusMode(false)}>
+                    Exit Focus Mode
+                  </button>
+                </div>
+
+                <div className="sw-focus-center">
+                  {swLabel.trim() && <p className="sw-focus-goal">{swLabel.trim()}</p>}
+                  <div
+                    className={`sw-ring sw-ring-lg${swRunning ? ' running' : ''}${swFinished ? ' finished' : ''}`}
+                    style={{ '--sw-progress': `${swMode === 'timer' ? swRingProgress : (swRunning ? 100 : 0)}%` }}
+                  >
+                    <div className="sw-ring-inner">
+                      <span className="sw-status-tag">
+                        {swFinished ? 'SESSION COMPLETE ✨' : swRunning ? 'STAY FOCUSED' : 'PAUSED'}
+                      </span>
+                      <div className="sw-clock sw-clock-lg">{formatStudyTime(swDisplaySeconds)}</div>
+                    </div>
+                  </div>
+
+                  <div className="sw-controls">
+                    <button
+                      type="button"
+                      className="sw-primary-btn"
+                      disabled={!swRunning && !swCanStart}
+                      onClick={() => {
+                        if (swFinished) resetStopwatchPage()
+                        setSwFinished(false)
+                        setSwRunning(value => !value)
+                      }}
+                    >
+                      {swRunning ? 'Pause' : swFinished ? 'Restart' : 'Start'}
+                    </button>
+                    <button type="button" className="new-task-cancel" onClick={resetStopwatchPage}>
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <p className="sw-focus-hint">Press Esc anytime to exit Focus Mode</p>
+              </div>
+            )}
+          </section>
         )}
 
         {/* DAILY TASKS PAGE */}
         {activePage === 'Daily Tasks' && (
           <section className="dt-page">
-            <div className="pg-stats">
-              <div className="pg-stat">
-                <span className="dash-stat-icon dash-icon-purple">📋</span>
-                <div><small>Today's tasks</small><strong>{dtTodayTasks.length}</strong><em>scheduled for today</em></div>
+            <div className="dt-stats">
+              <div className="dt-stat dt-stat-purple">
+                <span className="dt-stat-icon dash-icon-purple">📋</span>
+                <div className="dt-stat-copy">
+                  <small>Today&apos;s tasks</small>
+                  <strong>{dtTodayTasks.length}</strong>
+                </div>
               </div>
-              <div className="pg-stat">
-                <span className="dash-stat-icon dash-icon-green">✅</span>
-                <div><small>Done today</small><strong>{dtTodayDone}<i>/{dtTodayTasks.length}</i></strong><em>keep going</em></div>
+              <div className="dt-stat dt-stat-green">
+                <span className="dt-stat-icon dash-icon-green">✅</span>
+                <div className="dt-stat-copy">
+                  <small>Done today</small>
+                  <strong>{dtTodayDone}<i>/{dtTodayTasks.length}</i></strong>
+                </div>
               </div>
-              <div className="pg-stat">
-                <span className="dash-stat-icon dash-icon-pink">⚠️</span>
-                <div><small>Overdue</small><strong>{dtOverdue}</strong><em>from earlier days</em></div>
+              <div className="dt-stat dt-stat-pink">
+                <span className="dt-stat-icon dash-icon-pink">⚠️</span>
+                <div className="dt-stat-copy">
+                  <small>Overdue</small>
+                  <strong>{dtOverdue}</strong>
+                </div>
               </div>
-              <div className="pg-stat">
-                <span className="dash-stat-icon dash-icon-orange">📅</span>
-                <div><small>Upcoming</small><strong>{dtUpcoming}</strong><em>planned ahead</em></div>
+              <div className="dt-stat dt-stat-orange">
+                <span className="dt-stat-icon dash-icon-orange">📅</span>
+                <div className="dt-stat-copy">
+                  <small>Upcoming</small>
+                  <strong>{dtUpcoming}</strong>
+                </div>
               </div>
             </div>
 
             <div className="dt-grid">
-              {/* NORMAL DAILY TASKS */}
-              <div className="dt-card">
-                <div className="dt-card-head">
-                  <div>
-                    <h2>My Daily Tasks</h2>
-                    <p>Organised by date and subject · {tasks.filter(task => task.done).length}/{tasks.length} done overall</p>
-                  </div>
-                  {!showTaskForm && (
-                    <button
-                      type="button"
-                      className="dt-add-btn"
-                      onClick={() => {
-                        setSelectedTaskDates([])
-                        setTaskCalendarMonth(new Date())
-                        setTaskCalendarOpen(false)
-                        setShowTaskForm(true)
-                      }}
-                    >
-                      + Add Task
-                    </button>
-                  )}
-                </div>
-
-                {showTaskForm && (
-                <form className="new-task-form" onSubmit={addTask}>
-                  {/* STEP 1: DATE */}
-                  <div className="new-task-step">
-                    <span className="new-task-badge">1</span>
-                    <div className="new-task-body">
-                      <span className="new-task-label">Select Date(s)</span>
-                      <div className="task-date-picker">
-                        <button
-                          type="button"
-                          className="task-date-trigger"
-                          onClick={() => setTaskCalendarOpen(open => !open)}
-                        >
-                          <span>
-                            {selectedTaskDates.length === 0
-                              ? 'Choose date'
-                              : `${selectedTaskDates.length} date${selectedTaskDates.length === 1 ? '' : 's'} selected`}
-                          </span>
-                          <span className="task-date-trigger-arrow">▾</span>
-                        </button>
-
-                        {taskCalendarOpen && (
-                          <div className="calendar-popup task-calendar-popup">
-                            <div className="calendar-heading">
-                              <div><small>SELECT DATE(S)</small><h3>{taskCalendarMonthName}</h3></div>
-                              <div className="calendar-arrows">
-                                <button type="button" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex - 1, 1))}>‹</button>
-                                <button type="button" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex + 1, 1))}>›</button>
-                              </div>
-                            </div>
-                            <div className="calendar-grid">
-                              {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
-                                <div className="calendar-weekday" key={day}>{day}</div>
-                              ))}
-                              {taskCalendarDays.map((day, index) => {
-                                if (day === null) return <div key={`task-empty-${index}`} />
-                                const dateValue = makeTaskDateString(day)
-                                const isSelected = selectedTaskDates.includes(dateValue)
-                                const isToday = dateValue === todayString
-                                return (
-                                  <button
-                                    type="button"
-                                    key={dateValue}
-                                    className={`calendar-day ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
-                                    onClick={() => toggleTaskDate(dateValue)}
-                                    aria-pressed={isSelected}
-                                  >
-                                    {day}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                            <div className="calendar-footer task-calendar-footer">
-                              <span>{selectedTaskDates.length} date(s) selected</span>
-                              <button type="button" onClick={() => setTaskCalendarOpen(false)}>Done</button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {selectedTaskDates.length > 0 && (
-                        <div className="new-task-chips">
-                          {selectedTaskDates.map(date => (
-                            <button type="button" key={date} className="new-task-chip" onClick={() => toggleTaskDate(date)} title="Remove date">
-                              {new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} ✕
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* STEP 2: SUBJECT */}
-                  {selectedTaskDates.length > 0 && (
-                    <div className="new-task-step">
-                      <span className="new-task-badge">2</span>
-                      <div className="new-task-body">
-                        <label className="new-task-label" htmlFor="new-task-subject">Subject</label>
-                        <input
-                          id="new-task-subject"
-                          className="new-task-input"
-                          value={newTaskSubject}
-                          onChange={e => setNewTaskSubject(e.target.value)}
-                          placeholder="e.g. Physics, Chemistry, Maths"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* STEP 3: TASKS */}
-                  {selectedTaskDates.length > 0 && newTaskSubject.trim() && (
-                    <div className="new-task-step">
-                      <span className="new-task-badge">3</span>
-                      <div className="new-task-body">
-                        <label className="new-task-label" htmlFor="new-task-title">Tasks</label>
-                        <input
-                          id="new-task-title"
-                          className="new-task-input"
-                          value={newTask}
-                          onChange={e => setNewTask(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTaskDraft() } }}
-                          placeholder="Write a task..."
-                        />
-                        <button type="button" className="add-another-task-button" onClick={addTaskDraft}>
-                          + Add Another Task
-                        </button>
-                        {taskDrafts.length > 0 && (
-                          <ol className="task-draft-list">
-                            {taskDrafts.map((draft, index) => (
-                              <li key={`${index}-${draft}`}>
-                                <span>{draft}</span>
-                                <button type="button" onClick={() => removeTaskDraft(index)} aria-label={`Remove ${draft}`}>✕</button>
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="new-task-actions">
-                    <button
-                      type="submit"
-                      className="new-task-save"
-                      disabled={!(selectedTaskDates.length > 0 && newTaskSubject.trim() && (taskDrafts.length > 0 || newTask.trim()))}
-                    >
-                      Save All Tasks
-                    </button>
-                    <button
-                      type="button"
-                      className="new-task-cancel"
-                      onClick={() => {
-                        setShowTaskForm(false)
-                        setNewTask('')
-                        setTaskDrafts([])
-                        setNewTaskSubject('')
-                        setTaskCalendarOpen(false)
-                        setSelectedTaskDates([])
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
-
+              <div className="dt-tasks-area">
                 <div className="dt-tabs">
                   <button type="button" className={!showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(false)}>Today</button>
                   <button type="button" className={showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(true)}>All dates</button>
@@ -1658,7 +1904,7 @@ function App() {
                     setEditing: setEditingDailyGroup,
                     onToggle: toggleTask,
                     onDelete: deleteTask,
-                    emptyText: showAllDailyTasks ? 'No tasks yet. Add your first task!' : 'No tasks for today. Enjoy, or add one!',
+                    emptyText: showAllDailyTasks ? 'No tasks yet. Tap + to add one!' : 'No tasks for today. Tap + to add one!',
                   })}
                 </div>
               </div>
@@ -1774,6 +2020,191 @@ function App() {
                 </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              className="dt-fab"
+              aria-label="Add new task"
+              title="Add new task"
+              onClick={openNewTaskPage}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </section>
+        )}
+
+        {/* NEW TASK PAGE */}
+        {activePage === 'New Task' && (
+          <section className="nt-page">
+            <div className="nt-topbar">
+              <button type="button" className="nt-back-btn" onClick={cancelNewTaskPage}>
+                ← Back to Daily Tasks
+              </button>
+              <span className="nt-summary-pill">
+                {selectedTaskDates.length} {selectedTaskDates.length === 1 ? 'date' : 'dates'} · {pendingTaskCount} {pendingTaskCount === 1 ? 'task' : 'tasks'}
+              </span>
+            </div>
+
+            <form className="nt-layout" onSubmit={addTask}>
+              {/* LEFT: INLINE DATE PICKER */}
+              <div className="nt-panel nt-date-panel">
+                <div className="nt-panel-head">
+                  <div>
+                    <span className="nt-step-tag">STEP 1</span>
+                    <h2>Select Date(s)</h2>
+                  </div>
+                  {selectedTaskDates.length > 0 && (
+                    <button type="button" className="nt-clear-btn" onClick={() => setSelectedTaskDates([])}>
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="nt-quick-dates">
+                  <button
+                    type="button"
+                    className={`nt-quick-chip${selectedTaskDates.includes(todayString) ? ' active' : ''}`}
+                    onClick={() => toggleTaskDate(todayString)}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    className={`nt-quick-chip${selectedTaskDates.includes(tomorrowString) ? ' active' : ''}`}
+                    onClick={() => toggleTaskDate(tomorrowString)}
+                  >
+                    Tomorrow
+                  </button>
+                </div>
+
+                <div className="nt-inline-calendar">
+                  <div className="calendar-heading">
+                    <div>
+                      <small>PICK ONE OR MORE DAYS</small>
+                      <h3>{taskCalendarMonthName}</h3>
+                    </div>
+                    <div className="calendar-arrows">
+                      <button type="button" aria-label="Previous month" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex - 1, 1))}>‹</button>
+                      <button type="button" aria-label="Next month" onClick={() => setTaskCalendarMonth(new Date(taskCalendarYear, taskCalendarMonthIndex + 1, 1))}>›</button>
+                    </div>
+                  </div>
+                  <div className="calendar-grid">
+                    {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
+                      <div className="calendar-weekday" key={day}>{day}</div>
+                    ))}
+                    {taskCalendarDays.map((day, index) => {
+                      if (day === null) return <div key={`task-empty-${index}`} />
+                      const dateValue = makeTaskDateString(day)
+                      const isSelected = selectedTaskDates.includes(dateValue)
+                      const isToday = dateValue === todayString
+                      return (
+                        <button
+                          type="button"
+                          key={dateValue}
+                          className={`calendar-day${isSelected ? ' selected' : ''}${isToday ? ' today' : ''}`}
+                          onClick={() => toggleTaskDate(dateValue)}
+                          aria-pressed={isSelected}
+                        >
+                          {day}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {selectedTaskDates.length > 0 ? (
+                  <div className="new-task-chips">
+                    {selectedTaskDates.map(date => (
+                      <button type="button" key={date} className="new-task-chip" onClick={() => toggleTaskDate(date)} title="Remove date">
+                        {new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} ✕
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="nt-empty-hint">Tap any date above to schedule your tasks.</p>
+                )}
+              </div>
+
+              {/* RIGHT: SUBJECT & TASKS COMPOSER */}
+              <div className="nt-panel nt-details-panel">
+                <div className="nt-field">
+                  <div className="nt-panel-head">
+                    <div>
+                      <span className="nt-step-tag">STEP 2</span>
+                      <label htmlFor="new-task-subject">Subject</label>
+                    </div>
+                  </div>
+                  <input
+                    id="new-task-subject"
+                    className="new-task-input"
+                    value={newTaskSubject}
+                    onChange={e => setNewTaskSubject(e.target.value)}
+                    placeholder="e.g. Physics, Chemistry, Maths"
+                  />
+                  <div className="nt-subject-chips">
+                    {quickSubjects.map(subject => (
+                      <button
+                        type="button"
+                        key={subject}
+                        className={`nt-subject-chip${newTaskSubject.trim().toLowerCase() === subject.toLowerCase() ? ' active' : ''}`}
+                        onClick={() => setNewTaskSubject(subject)}
+                      >
+                        {subject}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="nt-field">
+                  <div className="nt-panel-head">
+                    <div>
+                      <span className="nt-step-tag">STEP 3</span>
+                      <label htmlFor="new-task-title">Write Task(s)</label>
+                    </div>
+                  </div>
+                  <div className="nt-task-input-row">
+                    <input
+                      id="new-task-title"
+                      className="new-task-input"
+                      value={newTask}
+                      onChange={e => setNewTask(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTaskDraft() } }}
+                      placeholder="Write a task and press Enter..."
+                    />
+                    <button type="button" className="nt-add-draft-btn" onClick={addTaskDraft} disabled={!newTask.trim()}>
+                      + Add
+                    </button>
+                  </div>
+
+                  {taskDrafts.length > 0 && (
+                    <ol className="nt-draft-list">
+                      {taskDrafts.map((draft, index) => (
+                        <li key={`${index}-${draft}`}>
+                          <span className="nt-draft-num">{index + 1}</span>
+                          <span className="nt-draft-text">{draft}</span>
+                          <button type="button" onClick={() => removeTaskDraft(index)} aria-label={`Remove ${draft}`}>✕</button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+
+                <div className="nt-actions">
+                  <button
+                    type="submit"
+                    className="new-task-save"
+                    disabled={!(selectedTaskDates.length > 0 && newTaskSubject.trim() && pendingTaskCount > 0)}
+                  >
+                    Save {pendingTaskCount > 1 ? `All ${pendingTaskCount} Tasks` : 'Task'}
+                  </button>
+                  <button type="button" className="new-task-cancel" onClick={cancelNewTaskPage}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </form>
           </section>
         )}
 
@@ -1797,16 +2228,6 @@ function App() {
         {activePage === 'Study Centre' && (
           <section className="study-page">
             <div className="study-tools-grid">
-              <div className="study-tool-card">
-                <div className="study-tool-icon">⏱</div>
-                <div className="study-tool-copy">
-                  <h3>Study Stopwatch</h3>
-                  <p>Track study sessions with a floating, movable stopwatch.</p>
-                </div>
-                <button type="button" className="study-tool-button" onClick={() => setStopwatchOpen(true)}>
-                  {stopwatchOpen ? 'Show Stopwatch' : 'Open Stopwatch'}
-                </button>
-              </div>
               <div className="study-tool-card">
                 <div className="study-tool-icon">📅</div>
                 <div className="study-tool-copy">
@@ -2135,47 +2556,6 @@ function App() {
           </section>
         )}
 
-        {stopwatchOpen && (
-          <section
-            className={`floating-stopwatch${stopwatchFullscreen ? ' stopwatch-fullscreen' : ''}`}
-            style={stopwatchFullscreen ? undefined : { left: `${stopwatchPosition.x}px`, top: `${stopwatchPosition.y}px` }}
-            aria-label="Floating stopwatch"
-          >
-            <div
-              className="stopwatch-titlebar"
-              onPointerDown={event => {
-                if (stopwatchFullscreen) return
-                event.currentTarget.setPointerCapture(event.pointerId)
-                const rect = event.currentTarget.parentElement.getBoundingClientRect()
-                setStopwatchDragOffset({ x: event.clientX - rect.left, y: event.clientY - rect.top })
-              }}
-              onPointerMove={event => {
-                if (!stopwatchDragOffset || stopwatchFullscreen) return
-                setStopwatchPosition({
-                  x: Math.max(0, Math.min(window.innerWidth - 300, event.clientX - stopwatchDragOffset.x)),
-                  y: Math.max(0, Math.min(window.innerHeight - 180, event.clientY - stopwatchDragOffset.y)),
-                })
-              }}
-              onPointerUp={() => setStopwatchDragOffset(null)}
-              onPointerCancel={() => setStopwatchDragOffset(null)}
-            >
-              <span>⏱ Study Stopwatch</span>
-              <div className="stopwatch-window-actions">
-                <button type="button" title={stopwatchFullscreen ? 'Exit full screen' : 'Full screen'} onPointerDown={event => event.stopPropagation()} onClick={() => setStopwatchFullscreen(value => !value)}>{stopwatchFullscreen ? '↙' : '⛶'}</button>
-                <button type="button" title="Close stopwatch" onPointerDown={event => event.stopPropagation()} onClick={() => { setStopwatchOpen(false); setStopwatchFullscreen(false); setStopwatchDragOffset(null) }}>×</button>
-              </div>
-            </div>
-            <div className="stopwatch-content">
-              <div className="stopwatch-time">{String(Math.floor(stopwatchElapsed / 3600)).padStart(2, '0')}:{String(Math.floor((stopwatchElapsed % 3600) / 60)).padStart(2, '0')}:{String(stopwatchElapsed % 60).padStart(2, '0')}</div>
-              <div className="stopwatch-controls">
-                <button type="button" className="stopwatch-start" onClick={() => setStopwatchRunning(value => !value)}>{stopwatchRunning ? 'Pause' : 'Start'}</button>
-                <button type="button" className="stopwatch-reset" onClick={() => { setStopwatchRunning(false); setStopwatchElapsed(0) }}>Reset</button>
-              </div>
-              <p className="stopwatch-hint">Drag this top bar to move the stopwatch.</p>
-            </div>
-          </section>
-        )}
-        <Analytics />
         <footer>
           Made for your growth. One day at a time. ✨
         </footer>
