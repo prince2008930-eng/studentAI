@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef } from 'react'
 import './App.css'
+import MathsQuizPage from './MathsQuizPage'
+import RemindersPage from './RemindersPage'
 
 const STORAGE_KEY = 'studentai_tasks_v1'
-const ADDITIONAL_STORAGE_KEY = 'studentai_additional_tasks_v1'
 
 const THEMES = [
   { id: 'aurora', name: 'Aurora', swatch: 'linear-gradient(135deg, #8b5cf6, #06b6d4)' },
   { id: 'sunset', name: 'Sunset', swatch: 'linear-gradient(135deg, #f43f5e, #f59e0b)' },
   { id: 'emerald', name: 'Emerald', swatch: 'linear-gradient(135deg, #10b981, #06b6d4)' },
+  { id: 'gold', name: 'Obsidian Gold', swatch: 'linear-gradient(135deg, #18181b 45%, #fbbf24 45%)' },
   { id: 'daylight', name: 'Daylight', swatch: 'linear-gradient(135deg, #ffffff 45%, #7c6bff 45%)' },
 ]
 
@@ -79,6 +81,62 @@ function LogoMark({ className = '' }) {
         <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
       </svg>
     </span>
+  )
+}
+
+function ClockTimePicker({ label, value, onChange }) {
+  const [rawH, rawM] = (value || '09:00').split(':').map(Number)
+  const period = rawH >= 12 ? 'PM' : 'AM'
+  const hour12 = rawH % 12 || 12
+  const minute = Number.isFinite(rawM) ? rawM : 0
+
+  function update(nextHour12, nextMin, nextPeriod) {
+    let h24 = nextHour12 % 12
+    if (nextPeriod === 'PM') h24 += 12
+    onChange(`${String(h24).padStart(2, '0')}:${String(nextMin).padStart(2, '0')}`)
+  }
+
+  return (
+    <div className="tt-clock-picker">
+      <span className="tt-clock-label">{label}</span>
+      <div className="tt-clock-controls">
+        <select
+          aria-label={`${label} hour`}
+          value={hour12}
+          onChange={e => update(Number(e.target.value), minute, period)}
+        >
+          {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(h => (
+            <option key={h} value={h}>{String(h).padStart(2, '0')}</option>
+          ))}
+        </select>
+        <span className="tt-clock-colon">:</span>
+        <select
+          aria-label={`${label} minute`}
+          value={minute}
+          onChange={e => update(hour12, Number(e.target.value), period)}
+        >
+          {Array.from({ length: 12 }, (_, idx) => idx * 5).map(m => (
+            <option key={m} value={m}>{String(m).padStart(2, '0')}</option>
+          ))}
+        </select>
+        <div className="tt-ampm" role="group" aria-label={`${label} AM or PM`}>
+          <button
+            type="button"
+            className={period === 'AM' ? 'active' : ''}
+            onClick={() => update(hour12, minute, 'AM')}
+          >
+            AM
+          </button>
+          <button
+            type="button"
+            className={period === 'PM' ? 'active' : ''}
+            onClick={() => update(hour12, minute, 'PM')}
+          >
+            PM
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -194,9 +252,8 @@ const navigation = [
   { name: 'Dashboard', icon: <NavIcon name="dashboard" />, short: 'Home' },
   { name: 'Daily Tasks', icon: <NavIcon name="tasks" />, short: 'Tasks' },
   { name: 'AI Assistant', icon: <NavIcon name="ai" />, short: 'AI' },
-  { name: 'Study Centre', icon: <NavIcon name="study" />, short: 'Study' },
+  { name: 'Study Plan', icon: <NavIcon name="study" />, short: 'Plan' },
   { name: 'Progress', icon: <NavIcon name="progress" />, short: 'Progress' },
-  { name: 'Calculator', icon: <NavIcon name="calculator" />, short: 'Calc' },
 ]
 
 function getTodayString() {
@@ -456,43 +513,23 @@ function App() {
   const [newTask, setNewTask] = useState('')
   const [taskDrafts, setTaskDrafts] = useState([])
   const [newTaskSubject, setNewTaskSubject] = useState('')
-  const [taskDate, setTaskDate] = useState(getTodayString)
   const [selectedTaskDates, setSelectedTaskDates] = useState([])
   const [taskCalendarMonth, setTaskCalendarMonth] = useState(() => new Date())
-  const [expandedTaskGroups, setExpandedTaskGroups] = useState({})
   const [openTaskMenu, setOpenTaskMenu] = useState(null)
-  const [editingDailyGroup, setEditingDailyGroup] = useState(null)
-  const [editingAdditionalGroup, setEditingAdditionalGroup] = useState(null)
   const [showAllDailyTasks, setShowAllDailyTasks] = useState(false)
-  const [showAllAdditionalTasks, setShowAllAdditionalTasks] = useState(false)
-  const [expandedAdditionalTaskGroups, setExpandedAdditionalTaskGroups] = useState({})
-
-  // Separate Additional Tasks
-  const [additionalTasks, setAdditionalTasks] = useState(
-    () => loadTasks(ADDITIONAL_STORAGE_KEY)
-  )
-  const [additionalTaskText, setAdditionalTaskText] = useState('')
-  const [additionalTaskDrafts, setAdditionalTaskDrafts] = useState([])
-  const [newAdditionalTaskSubject, setNewAdditionalTaskSubject] = useState('')
-  const [additionalTaskDate, setAdditionalTaskDate] = useState(getTodayString)
-  const [showAdditionalTaskForm, setShowAdditionalTaskForm] = useState(false)
+  const [dtFilter, setDtFilter] = useState('today')
+  const [dtSubjectFilter, setDtSubjectFilter] = useState('All')
+  const [dtSearch, setDtSearch] = useState('')
 
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [currentMonth, setCurrentMonth] = useState(() => new Date())
   const [progressMonth, setProgressMonth] = useState(() => new Date())
 
-  // Study hours tracker: committed time is saved; session time is added only on confirmation.
-  const [studyRunning, setStudyRunning] = useState(false)
-  const [studySessionSeconds, setStudySessionSeconds] = useState(0)
+  // Study hours tracker (saved from Stopwatch & Focus sessions)
   const [studyTotalSeconds, setStudyTotalSeconds] = useState(() => {
     const saved = Number(localStorage.getItem('studentai_study_seconds_v1') || 0)
     return Number.isFinite(saved) && saved > 0 ? saved : 0
   })
-  useEffect(() => {
-    if (!studyRunning) return undefined
-    const interval = window.setInterval(() => setStudySessionSeconds(value => value + 1), 1000)
-    return () => window.clearInterval(interval)
-  }, [studyRunning])
   useEffect(() => {
     try { localStorage.setItem('studentai_study_seconds_v1', String(studyTotalSeconds)) }
     catch (error) { console.error('Could not save study hours:', error) }
@@ -503,12 +540,6 @@ function App() {
     const minutes = Math.floor((totalSeconds % 3600) / 60)
     const seconds = totalSeconds % 60
     return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-  }
-
-  function addStudySessionToProgress() {
-    if (studyRunning || studySessionSeconds <= 0) return
-    setStudyTotalSeconds(total => total + studySessionSeconds)
-    setStudySessionSeconds(0)
   }
 
   // Stopwatch & Focus Timer page
@@ -543,13 +574,26 @@ function App() {
   }, [swRunning, swMode])
 
   useEffect(() => {
-    if (!swFocusMode) return undefined
-    const onKeyDown = event => {
-      if (event.key === 'Escape') setSwFocusMode(false)
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) setSwFocusMode(false)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [swFocusMode])
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
+  function enterFullScreenTimer() {
+    setSwFocusMode(true)
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => { /* fallback to overlay */ })
+    }
+  }
+
+  function exitFullScreenTimer() {
+    setSwFocusMode(false)
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => { /* ignore */ })
+    }
+  }
 
   function setTimerParts(hours, minutes, seconds) {
     const safeH = Math.max(0, Math.min(12, Number(hours) || 0))
@@ -691,7 +735,6 @@ function App() {
   const calcResultText = calcError ? 'Error' : calcDone ? calcExpr : (calcPreview ?? (calcExpr ? '' : '0'))
 
   // Weekly recurring study timetable
-  const TIMETABLE_STORAGE_KEY = 'studentai_weekly_timetable_v1'
   const weekdays = [
     { value: 'Monday', short: 'Mon' }, { value: 'Tuesday', short: 'Tue' },
     { value: 'Wednesday', short: 'Wed' }, { value: 'Thursday', short: 'Thu' },
@@ -705,7 +748,7 @@ function App() {
       return Array.isArray(parsed) ? parsed : []
     } catch { return [] }
   })
-  const [timetableView, setTimetableView] = useState(() => (window.innerWidth <= 650 ? 'daily' : 'weekly'))
+  const [timetableView, setTimetableView] = useState('daily')
   const [selectedTimetableDay, setSelectedTimetableDay] = useState(
     () => weekdays[(new Date().getDay() + 6) % 7].value
   )
@@ -741,7 +784,7 @@ function App() {
     if (window.confirm('Delete this timetable slot?')) setTimetable(prev => prev.filter(slot => slot.id !== id))
   }
 
-  // Save normal tasks and additional tasks separately
+  // Save daily tasks
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
@@ -749,17 +792,6 @@ function App() {
       console.error('Could not save daily tasks:', error)
     }
   }, [tasks])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        ADDITIONAL_STORAGE_KEY,
-        JSON.stringify(additionalTasks)
-      )
-    } catch (error) {
-      console.error('Could not save additional tasks:', error)
-    }
-  }, [additionalTasks])
 
   // Normal task calculations
   const selectedTasks = tasks.filter(task => task.date === selectedDate)
@@ -769,19 +801,6 @@ function App() {
   const progress = selectedTasks.length
     ? Math.round((completed / selectedTasks.length) * 100)
     : 0
-
-  // Additional task calculations (independent)
-  const selectedAdditionalTasks = additionalTasks.filter(
-    task => task.date === selectedDate
-  )
-
-  const additionalCompleted = selectedAdditionalTasks.filter(
-    task => task.done
-  ).length
-
-  const additionalRemaining = selectedAdditionalTasks.filter(
-    task => !task.done
-  ).length
 
   function addTaskDraft() {
     if (!newTask.trim()) return
@@ -817,6 +836,7 @@ function App() {
     setNewTaskSubject('')
     setSelectedTaskDates([])
     setShowAllDailyTasks(!savedIncludesToday)
+    setDtFilter(savedIncludesToday ? 'today' : 'all')
     setActivePage('Daily Tasks')
     window.scrollTo({ top: 0 })
   }
@@ -839,80 +859,6 @@ function App() {
 
   function deleteTask(id) {
     setTasks(prev => prev.filter(task => task.id !== id))
-  }
-
-  // Additional task functions: date -> subject -> multiple tasks
-  function addAdditionalTaskDraft() {
-    if (!additionalTaskText.trim()) return
-    setAdditionalTaskDrafts(prev => [...prev, additionalTaskText.trim()])
-    setAdditionalTaskText('')
-  }
-
-  function removeAdditionalTaskDraft(index) {
-    setAdditionalTaskDrafts(prev => prev.filter((_, itemIndex) => itemIndex !== index))
-  }
-
-  function addAdditionalTask(e) {
-    e.preventDefault()
-
-    const allTaskTitles = [...additionalTaskDrafts, additionalTaskText.trim()].filter(Boolean)
-    if (allTaskTitles.length === 0 || !additionalTaskDate || !newAdditionalTaskSubject.trim()) return
-
-    const timestamp = Date.now()
-    const newTasks = allTaskTitles.map((title, index) => ({
-      id: `${timestamp}-${index}`,
-      title,
-      subject: newAdditionalTaskSubject.trim(),
-      done: false,
-      date: additionalTaskDate,
-    }))
-
-    setAdditionalTasks(prev => [...prev, ...newTasks])
-    setAdditionalTaskText('')
-    setAdditionalTaskDrafts([])
-    setNewAdditionalTaskSubject('')
-    setShowAdditionalTaskForm(false)
-  }
-
-  function toggleAdditionalTask(id) {
-    setAdditionalTasks(prev =>
-      prev.map(task =>
-        task.id === id ? { ...task, done: !task.done } : task
-      )
-    )
-  }
-
-  function deleteAdditionalTask(id) {
-    setAdditionalTasks(prev => prev.filter(task => task.id !== id))
-  }
-
-  function startEditGroup(group, type) {
-    const editData = {
-      date: group.date,
-      subject: group.subject,
-      originalSubject: group.subject,
-      tasks: group.tasks.map(task => ({ ...task, title: task.title })),
-    }
-    if (type === 'daily') setEditingDailyGroup(editData)
-    else setEditingAdditionalGroup(editData)
-  }
-
-  function updateEditTask(type, taskId, title) {
-    const setter = type === 'daily' ? setEditingDailyGroup : setEditingAdditionalGroup
-    setter(prev => prev ? ({ ...prev, tasks: prev.tasks.map(task => task.id === taskId ? { ...task, title } : task) }) : prev)
-  }
-
-  function saveEditedGroup(type) {
-    const editData = type === 'daily' ? editingDailyGroup : editingAdditionalGroup
-    if (!editData || !editData.subject.trim() || editData.tasks.some(task => !task.title.trim())) return
-    const setter = type === 'daily' ? setTasks : setAdditionalTasks
-    setter(prev => prev.map(task => {
-      const belongsToGroup = task.date === editData.date && (task.subject || 'General') === (type === 'daily' ? editingDailyGroup : editingAdditionalGroup).originalSubject
-      const editedTask = editData.tasks.find(item => item.id === task.id)
-      return belongsToGroup && editedTask ? { ...task, title: editedTask.title.trim(), subject: editData.subject.trim() } : task
-    }))
-    if (type === 'daily') setEditingDailyGroup(null)
-    else setEditingAdditionalGroup(null)
   }
 
   // Calendar calculations
@@ -975,9 +921,24 @@ function App() {
     year: 'numeric',
   })
 
-  // Group daily tasks by date and subject for the Daily Tasks page.
+  // Filter & group daily tasks for the redesigned Daily Tasks page.
+  const dtSubjects = ['All', ...Array.from(new Set(tasks.map(t => (t.subject || 'General').trim() || 'General')))]
+  const dtFilteredTasks = tasks.filter(task => {
+    const taskDate = task.date || todayString
+    const taskSub = (task.subject || 'General').trim() || 'General'
+    if (dtFilter === 'today' && taskDate !== todayString) return false
+    if (dtFilter === 'pending' && task.done) return false
+    if (dtFilter === 'done' && !task.done) return false
+    if (dtSubjectFilter !== 'All' && taskSub !== dtSubjectFilter) return false
+    if (dtSearch.trim()) {
+      const q = dtSearch.trim().toLowerCase()
+      if (!task.title.toLowerCase().includes(q) && !taskSub.toLowerCase().includes(q)) return false
+    }
+    return true
+  })
+
   const groupedDailyTasks = Object.values(
-    tasks.reduce((groups, task) => {
+    dtFilteredTasks.reduce((groups, task) => {
       const date = task.date || getTodayString()
       const subject = task.subject || 'General'
       const key = `${date}__${subject}`
@@ -988,25 +949,9 @@ function App() {
     }, {})
   ).sort((a, b) => a.date.localeCompare(b.date) || a.subject.localeCompare(b.subject))
 
-  // Group additional tasks by date and subject, just like Daily Tasks.
-  const groupedAdditionalTasks = Object.values(
-    additionalTasks.reduce((groups, task) => {
-      const date = task.date || getTodayString()
-      const subject = task.subject || 'General'
-      const key = `${date}__${subject}`
-      if (!groups[key]) groups[key] = { date, subject, tasks: [] }
-      groups[key].tasks.push(task)
-      return groups
-    }, {})
-  ).sort((a, b) => a.date.localeCompare(b.date) || a.subject.localeCompare(b.subject))
-
-  // By default, show only today's task groups. 'See all tasks' reveals every date.
   const visibleDailyTaskGroups = showAllDailyTasks
     ? groupedDailyTasks
-    : groupedDailyTasks.filter(group => group.date === todayString)
-  const visibleAdditionalTaskGroups = showAllAdditionalTasks
-    ? groupedAdditionalTasks
-    : groupedAdditionalTasks.filter(group => group.date === todayString)
+    : groupedDailyTasks
 
   // Monthly progress calculations (normal tasks only)
   const graphYear = progressMonth.getFullYear()
@@ -1064,9 +1009,8 @@ function App() {
     const m = mins % 60
     return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`
   }
-  const ttGridStartHour = timetable.length ? Math.min(7, Math.floor(Math.min(...timetable.map(slot => toMinutes(slot.start))) / 60)) : 7
-  const ttGridEndHour = timetable.length ? Math.max(21, Math.ceil(Math.max(...timetable.map(slot => toMinutes(slot.end))) / 60)) : 21
-  const ttHours = Array.from({ length: ttGridEndHour - ttGridStartHour }, (_, i) => ttGridStartHour + i)
+  const ttGridStartHour = 0
+  const ttHours = Array.from({ length: 24 }, (_, i) => i)
   const ttTotalMinutes = timetable.reduce((sum, slot) => sum + (toMinutes(slot.end) - toMinutes(slot.start)), 0)
   const scrollToTimetableForm = () => setTimeout(() => document.getElementById('tt-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
 
@@ -1109,106 +1053,20 @@ function App() {
   const dtOverdue = tasks.filter(task => task.date < todayString && !task.done).length
   const dtUpcoming = tasks.filter(task => task.date > todayString).length
 
-  const renderTaskGroups = ({ groups, type, expandedMap, setExpandedMap, editing, setEditing, onToggle, onDelete, emptyText }) => {
-    if (groups.length === 0) {
-      return <div className="dt-empty"><span>📝</span><p>{emptyText}</p></div>
-    }
-    return groups.map(group => {
-      const key = `${group.date}__${group.subject}`
-      const isExpanded = key in expandedMap ? expandedMap[key] : group.date === todayString
-      const total = group.tasks.length
-      const done = group.tasks.filter(task => task.done).length
-      const percent = Math.round((done / total) * 100)
-      const dateObj = new Date(`${group.date}T00:00:00`)
-      const isToday = group.date === todayString
-      const isOverdue = group.date < todayString && done < total
-      const isEditing = editing?.date === group.date && editing?.originalSubject === group.subject
-      return (
-        <section className={`dt-group${isEditing ? ' editing' : ''}${done === total ? ' complete' : ''}`} key={key}>
-          <div
-            className="dt-group-head"
-            role="button"
-            tabIndex={0}
-            aria-expanded={isExpanded}
-            onClick={() => setExpandedMap(prev => ({ ...prev, [key]: !isExpanded }))}
-            onKeyDown={e => { if (e.key === 'Enter') setExpandedMap(prev => ({ ...prev, [key]: !isExpanded })) }}
-          >
-            <div className={`dt-date-badge${isToday ? ' today' : ''}`}>
-              <b>{dateObj.getDate()}</b>
-              <span>{dateObj.toLocaleDateString('en-US', { month: 'short' })}</span>
-            </div>
-            <div className="dt-group-info">
-              <div className="dt-group-title">
-                <strong>{group.subject}</strong>
-                {isToday && <i className="dt-chip today">Today</i>}
-                {isOverdue && <i className="dt-chip overdue">Overdue</i>}
-                {done === total && <i className="dt-chip done">Done ✓</i>}
-              </div>
-              <small>{dateObj.toLocaleDateString('en-US', { weekday: 'long' })} · {done}/{total} completed</small>
-              <div className="dt-mini-track"><div style={{ width: `${percent}%` }} /></div>
-            </div>
-            <button
-              type="button"
-              className="dt-edit-btn"
-              onClick={e => { e.stopPropagation(); startEditGroup(group, type) }}
-            >
-              Edit
-            </button>
-            <span className={`dt-chevron${isExpanded ? ' open' : ''}`}>▾</span>
-          </div>
-
-          {isEditing && (
-            <div className="dt-edit-panel">
-              <label>Subject<input value={editing.subject} onChange={e => setEditing(prev => ({ ...prev, subject: e.target.value }))} /></label>
-              {editing.tasks.map(task => (
-                <label key={task.id}>Task<input value={task.title} onChange={e => updateEditTask(type, task.id, e.target.value)} /></label>
-              ))}
-              <div className="dt-edit-actions">
-                <button type="button" className="dt-save-btn" onClick={() => saveEditedGroup(type)}>Save Changes</button>
-                <button type="button" className="dt-cancel-btn" onClick={() => setEditing(null)}>Cancel</button>
-              </div>
-            </div>
-          )}
-
-          {isExpanded && (
-            <ul className="dt-task-list">
-              {group.tasks.map(task => {
-                const menuId = type === 'daily' ? task.id : `additional-${task.id}`
-                return (
-                  <li className={`dt-task${task.done ? ' done' : ''}`} key={task.id}>
-                    <label>
-                      <input type="checkbox" checked={task.done} onChange={() => onToggle(task.id)} />
-                      <span>{task.title}</span>
-                    </label>
-                    <div className="dt-more-wrap">
-                      <button type="button" className="dt-more-btn" aria-label={`More options for ${task.title}`} aria-expanded={openTaskMenu === menuId} onClick={() => setOpenTaskMenu(openTaskMenu === menuId ? null : menuId)}>⋮</button>
-                      {openTaskMenu === menuId && (
-                        <div className="dt-more-menu">
-                          <button type="button" onClick={() => { onDelete(task.id); setOpenTaskMenu(null) }}>🗑 Delete</button>
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </section>
-      )
-    })
-  }
-
   const currentHour = new Date().getHours()
   const greeting = currentHour < 12 ? 'Good morning' : currentHour < 17 ? 'Good afternoon' : 'Good evening'
 
   const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const pageMeta = {
     Dashboard: { title: `${greeting}, Student`, sub: todayLong },
-    Stopwatch: { title: 'Stopwatch & Focus', sub: 'Set your timer and study distraction-free' },
+    Stopwatch: { title: 'Study Timer & Focus', sub: 'Set your timer and study distraction-free' },
+    Quiz: { title: 'Maths Quiz', sub: 'Practice fast mental calculation' },
+    Reminders: { title: 'Reminders', sub: 'Manage your exam & assignment alerts' },
+    Friends: { title: 'Friends', sub: 'Study together — coming soon' },
     'Daily Tasks': { title: 'Daily Tasks', sub: 'Plan, track and finish your tasks' },
     'New Task': { title: 'Add New Task', sub: 'Choose dates, subject and write your tasks' },
     'AI Assistant': { title: 'AI Assistant', sub: 'Your personal study helper' },
-    'Study Centre': { title: 'Study Centre', sub: 'Weekly study timetable' },
+    'Study Plan': { title: 'Study Plan', sub: '24-hour day-wise & weekly timetable' },
     Progress: { title: 'Progress', sub: 'See how consistent you have been' },
     Calculator: { title: 'Calculator', sub: 'Scientific calculator with history' },
   }
@@ -1244,7 +1102,29 @@ function App() {
       : `You have finished ${completed} of ${selectedTasks.length}. Keep the momentum going!`
   const sideTodayPercent = dtTodayTasks.length ? Math.round((dtTodayDone / dtTodayTasks.length) * 100) : 0
 
+  useEffect(() => {
+    if (!window.history.state?.page) {
+      window.history.replaceState({ page: 'Dashboard' }, '')
+    }
+    const handlePopState = event => {
+      const targetPage = event.state?.page || 'Dashboard'
+      setActivePage(targetPage)
+      setThemeMenuOpen(false)
+      setCalendarOpen(false)
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => { /* ignore */ })
+      }
+      setSwFocusMode(false)
+      window.scrollTo({ top: 0 })
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
   function openPage(page) {
+    if (page !== activePage) {
+      window.history.pushState({ page }, '')
+    }
     setActivePage(page)
     setThemeMenuOpen(false)
     window.scrollTo({ top: 0 })
@@ -1443,8 +1323,6 @@ function App() {
                           } ${todayString === dateValue ? 'today' : ''}`}
                           onClick={() => {
                             setSelectedDate(dateValue)
-                            setTaskDate(dateValue)
-                            setAdditionalTaskDate(dateValue)
                             setCalendarOpen(false)
                           }}
                         >
@@ -1464,8 +1342,6 @@ function App() {
                       type="button"
                       onClick={() => {
                         setSelectedDate(todayString)
-                        setTaskDate(todayString)
-                        setAdditionalTaskDate(todayString)
                         setCurrentMonth(new Date())
                         setCalendarOpen(false)
                       }}
@@ -1516,9 +1392,8 @@ function App() {
 
         {/* DASHBOARD PAGE */}
         {activePage === 'Dashboard' && (
-          <>
           <div className="bento">
-            <section className="hero-card">
+            <section className="hero-card hero-card-full">
               <div className="hero-copy">
                 <span className="hero-eyebrow">{selectedDate === todayString ? "TODAY'S FOCUS" : formattedDate.toUpperCase()}</span>
                 <h2>{heroTitle}</h2>
@@ -1536,7 +1411,7 @@ function App() {
                   >
                     + Add Task
                   </button>
-                  <button type="button" className="hero-btn ghost" onClick={() => openPage('Study Centre')}>Study Centre</button>
+                  <button type="button" className="hero-btn ghost" onClick={() => openPage('Study Plan')}>Study Plan</button>
                 </div>
               </div>
               <div className="hero-ring" style={{ '--task-progress': `${progress}%` }}>
@@ -1545,23 +1420,6 @@ function App() {
                   <span>complete</span>
                 </div>
               </div>
-            </section>
-
-            <section className={`timer-card${studyRunning ? ' running' : ''}`}>
-              <div className="timer-top">
-                <span className="timer-eyebrow"><i className="timer-dot" /> STUDY TIMER</span>
-                <span className="timer-total">Total {formatStudyTime(studyTotalSeconds)}</span>
-              </div>
-              <div className="study-session-clock">{formatStudyTime(studySessionSeconds)}</div>
-              <div className="study-hours-controls">
-                <button type="button" className="study-hours-start" onClick={() => setStudyRunning(value => !value)}>
-                  {studyRunning ? 'Stop' : 'Start'}
-                </button>
-                <button type="button" className="dash-timer-save" onClick={addStudySessionToProgress} disabled={studyRunning || studySessionSeconds === 0}>
-                  Add to Progress
-                </button>
-              </div>
-              <p className="timer-note">Start when you begin, stop when you finish, then save the session.</p>
             </section>
 
             <section className="stat-row">
@@ -1580,6 +1438,85 @@ function App() {
               <div className="dash-stat">
                 <span className="dash-stat-icon dash-icon-pink">⏱</span>
                 <div><small>Study time</small><strong className="dash-stat-time">{formatStudyTime(studyTotalSeconds)}</strong></div>
+              </div>
+            </section>
+
+            <section className="glass-card quick-actions-card">
+              <div className="card-head qa-head">
+                <div>
+                  <h2>Quick Actions</h2>
+                  <p>Jump straight into your study tools</p>
+                </div>
+              </div>
+              <div className="qa-grid">
+                <button type="button" className="qa-card qa-timetable" onClick={() => openPage('Study Plan')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <rect width="18" height="18" x="3" y="4" rx="2" />
+                      <path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" />
+                    </svg>
+                  </span>
+                  <strong>Timetable</strong>
+                  <small>24h Study Plan</small>
+                </button>
+
+                <button type="button" className={`qa-card qa-timer${swRunning ? ' running' : ''}`} onClick={() => openPage('Stopwatch')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="13" r="8" />
+                      <path d="M12 9v4l2.5 1.5M10 2h4M12 2v3" />
+                    </svg>
+                  </span>
+                  <strong>Study Timer</strong>
+                  <small>{swRunning ? formatStudyTime(swDisplaySeconds) : 'Stopwatch & Focus'}</small>
+                </button>
+
+                <button type="button" className="qa-card qa-quiz" onClick={() => openPage('Quiz')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                      <path d="M12 17h.01" />
+                    </svg>
+                  </span>
+                  <strong>Quiz</strong>
+                  <small>Maths Speed Game</small>
+                </button>
+
+                <button type="button" className="qa-card qa-reminders" onClick={() => openPage('Reminders')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                    </svg>
+                  </span>
+                  <strong>Reminders</strong>
+                  <small>Deadlines &amp; alerts</small>
+                </button>
+
+                <button type="button" className="qa-card qa-friends" onClick={() => openPage('Friends')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  </span>
+                  <strong>Friends</strong>
+                  <small>Study buddies</small>
+                </button>
+
+                <button type="button" className="qa-card qa-calc" onClick={() => openPage('Calculator')}>
+                  <span className="qa-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <rect width="16" height="20" x="4" y="2" rx="2" />
+                      <path d="M8 6h8M16 14v4M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01" />
+                    </svg>
+                  </span>
+                  <strong>Calculator</strong>
+                  <small>Scientific calc</small>
+                </button>
               </div>
             </section>
 
@@ -1651,23 +1588,36 @@ function App() {
                 ))}
               </div>
             </section>
-
           </div>
+        )}
 
-          <button
-            type="button"
-            className={`dash-sw-fab${swRunning ? ' running' : ''}`}
-            aria-label="Open Stopwatch and Focus Mode"
-            title="Stopwatch & Focus Mode"
-            onClick={() => openPage('Stopwatch')}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="13" r="8" />
-              <path d="M12 9v4l2.5 1.5M10 2h4M12 2v3" />
-            </svg>
-            <span>{swRunning ? formatStudyTime(swDisplaySeconds) : 'Stopwatch'}</span>
-          </button>
-        </>
+        {/* MATHS QUIZ PAGE */}
+        {activePage === 'Quiz' && (
+          <MathsQuizPage onBack={() => openPage('Dashboard')} />
+        )}
+
+        {/* REMINDERS PAGE */}
+        {activePage === 'Reminders' && (
+          <RemindersPage onBack={() => openPage('Dashboard')} />
+        )}
+
+        {/* FRIENDS PLACEHOLDER PAGE */}
+        {activePage === 'Friends' && (
+          <section className="coming-page">
+            <div className="nt-topbar">
+              <button type="button" className="nt-back-btn" onClick={() => openPage('Dashboard')}>
+                ← Back to Dashboard
+              </button>
+            </div>
+            <div className="glass-card coming-card">
+              <span className="coming-emoji" aria-hidden="true">👥</span>
+              <h2>Friends — Coming Soon</h2>
+              <p>Connect with study buddies and share goals here soon.</p>
+              <button type="button" className="hero-btn primary" onClick={() => openPage('Dashboard')}>
+                Back to Dashboard
+              </button>
+            </div>
+          </section>
         )}
 
         {/* STOPWATCH & FOCUS MODE PAGE */}
@@ -1675,14 +1625,14 @@ function App() {
           <section className="sw-page">
             <div className="sw-topbar">
               <button type="button" className="nt-back-btn" onClick={() => openPage('Dashboard')}>
-                ← Back to Dashboard
+                ← Back
               </button>
               <button
                 type="button"
                 className="sw-focus-btn"
-                onClick={() => setSwFocusMode(true)}
+                onClick={enterFullScreenTimer}
               >
-                🎯 Focus Mode
+                ⛶ Full Screen
               </button>
             </div>
 
@@ -1806,12 +1756,12 @@ function App() {
             {swFocusMode && (
               <div className="sw-focus-overlay" role="dialog" aria-modal="true" aria-label="Focus mode">
                 <div className="sw-focus-head">
-                  <span className="sw-focus-pill">
-                    <i className={swRunning ? 'live' : ''} /> FOCUS MODE
-                  </span>
-                  <button type="button" className="sw-focus-exit" onClick={() => setSwFocusMode(false)}>
-                    Exit Focus Mode
+                  <button type="button" className="sw-focus-exit" onClick={exitFullScreenTimer}>
+                    ← Back
                   </button>
+                  <span className="sw-focus-pill">
+                    <i className={swRunning ? 'live' : ''} /> FULL SCREEN FOCUS
+                  </span>
                 </div>
 
                 <div className="sw-focus-center">
@@ -1887,138 +1837,145 @@ function App() {
               </div>
             </div>
 
-            <div className="dt-grid">
-              <div className="dt-tasks-area">
-                <div className="dt-tabs">
-                  <button type="button" className={!showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(false)}>Today</button>
-                  <button type="button" className={showAllDailyTasks ? 'active' : ''} onClick={() => setShowAllDailyTasks(true)}>All dates</button>
+            <div className="glass-card dt-progress-banner">
+              <div className="dt-progress-banner-top">
+                <div>
+                  <strong>Today&apos;s Completion</strong>
+                  <small>{dtTodayTasks.length === 0 ? 'No tasks scheduled for today' : `${dtTodayDone} of ${dtTodayTasks.length} tasks finished`}</small>
+                </div>
+                <span className="dt-progress-pct">{dtTodayTasks.length ? Math.round((dtTodayDone / dtTodayTasks.length) * 100) : 0}%</span>
+              </div>
+              <div className="dash-progress-track">
+                <div className="dash-progress-fill" style={{ width: `${dtTodayTasks.length ? Math.round((dtTodayDone / dtTodayTasks.length) * 100) : 0}%` }} />
+              </div>
+            </div>
+
+            <div className="glass-card dt-toolbar">
+              <div className="dt-toolbar-row">
+                <div className="dt-tabs dt-toolbar-tabs">
+                  <button type="button" className={dtFilter === 'today' ? 'active' : ''} onClick={() => setDtFilter('today')}>Today</button>
+                  <button type="button" className={dtFilter === 'pending' ? 'active' : ''} onClick={() => setDtFilter('pending')}>Pending</button>
+                  <button type="button" className={dtFilter === 'done' ? 'active' : ''} onClick={() => setDtFilter('done')}>Completed</button>
+                  <button type="button" className={dtFilter === 'all' ? 'active' : ''} onClick={() => setDtFilter('all')}>All Dates</button>
                 </div>
 
-                <div className="dt-groups">
-                  {renderTaskGroups({
-                    groups: visibleDailyTaskGroups,
-                    type: 'daily',
-                    expandedMap: expandedTaskGroups,
-                    setExpandedMap: setExpandedTaskGroups,
-                    editing: editingDailyGroup,
-                    setEditing: setEditingDailyGroup,
-                    onToggle: toggleTask,
-                    onDelete: deleteTask,
-                    emptyText: showAllDailyTasks ? 'No tasks yet. Tap + to add one!' : 'No tasks for today. Tap + to add one!',
-                  })}
+                <div className="dt-toolbar-right">
+                  <input
+                    type="search"
+                    className="sm-search dt-search"
+                    placeholder="Search tasks..."
+                    value={dtSearch}
+                    onChange={e => setDtSearch(e.target.value)}
+                  />
+                  <button type="button" className="dash-add-btn" onClick={openNewTaskPage}>
+                    + New Task
+                  </button>
                 </div>
               </div>
 
-              {/* SEPARATE ADDITIONAL TASKS */}
-              <div className="dt-card dt-card-extra">
-                <div className="dt-card-head">
-                  <div>
-                    <h2>⭐ Additional Tasks</h2>
-                    <p>Extras outside your daily routine · {additionalTasks.filter(task => task.done).length}/{additionalTasks.length} done</p>
-                  </div>
-                  {!showAdditionalTaskForm && (
+              {dtSubjects.length > 1 && (
+                <div className="nt-subject-chips">
+                  {dtSubjects.map(sub => (
                     <button
+                      key={sub}
                       type="button"
-                      className="dt-add-btn"
-                      onClick={() => {
-                        setAdditionalTaskDate(selectedDate)
-                        setShowAdditionalTaskForm(true)
-                      }}
+                      className={`nt-subject-chip${dtSubjectFilter === sub ? ' active' : ''}`}
+                      onClick={() => setDtSubjectFilter(sub)}
                     >
-                      + Add Task
+                      {sub}
                     </button>
-                  )}
+                  ))}
                 </div>
+              )}
+            </div>
 
-                {showAdditionalTaskForm && (
-                  <form className="new-task-form" onSubmit={addAdditionalTask}>
-                    <div className="new-task-step">
-                      <span className="new-task-badge">1</span>
-                      <div className="new-task-body">
-                        <label className="new-task-label" htmlFor="extra-task-date">Date</label>
-                        <input id="extra-task-date" type="date" className="new-task-input" value={additionalTaskDate} onChange={e => setAdditionalTaskDate(e.target.value)} required />
-                      </div>
-                    </div>
+            <div className="dt-board">
+              {visibleDailyTaskGroups.length === 0 ? (
+                <div className="glass-card dt-empty">
+                  <span>📝</span>
+                  <p>{dtFilter === 'today' ? 'No tasks for today. Tap + New Task to add one!' : 'No tasks match your current filter.'}</p>
+                </div>
+              ) : (
+                visibleDailyTaskGroups.map(group => {
+                  const key = `${group.date}__${group.subject}`
+                  const total = group.tasks.length
+                  const done = group.tasks.filter(task => task.done).length
+                  const percent = Math.round((done / total) * 100)
+                  const dateObj = new Date(`${group.date}T00:00:00`)
+                  const isToday = group.date === todayString
+                  const isOverdue = group.date < todayString && done < total
 
-                    <div className="new-task-step">
-                      <span className="new-task-badge">2</span>
-                      <div className="new-task-body">
-                        <label className="new-task-label" htmlFor="extra-task-subject">Subject</label>
-                        <input id="extra-task-subject" className="new-task-input" value={newAdditionalTaskSubject} onChange={e => setNewAdditionalTaskSubject(e.target.value)} placeholder="e.g. Personal, Project, Sports" />
-                      </div>
-                    </div>
-
-                    {newAdditionalTaskSubject.trim() && (
-                      <div className="new-task-step">
-                        <span className="new-task-badge">3</span>
-                        <div className="new-task-body">
-                          <label className="new-task-label" htmlFor="extra-task-title">Tasks</label>
-                          <input
-                            id="extra-task-title"
-                            className="new-task-input"
-                            value={additionalTaskText}
-                            onChange={e => setAdditionalTaskText(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addAdditionalTaskDraft() } }}
-                            placeholder="Write an additional task..."
-                          />
-                          <button type="button" className="add-another-task-button" onClick={addAdditionalTaskDraft}>+ Add Another Task</button>
-                          {additionalTaskDrafts.length > 0 && (
-                            <ol className="task-draft-list">
-                              {additionalTaskDrafts.map((draft, index) => (
-                                <li key={`${index}-${draft}`}>
-                                  <span>{draft}</span>
-                                  <button type="button" onClick={() => removeAdditionalTaskDraft(index)} aria-label={`Remove ${draft}`}>✕</button>
-                                </li>
-                              ))}
-                            </ol>
-                          )}
+                  return (
+                    <article className={`glass-card dt-board-card${done === total ? ' complete' : ''}`} key={key}>
+                      <div className="dt-board-head">
+                        <div className={`dt-date-badge${isToday ? ' today' : ''}`}>
+                          <b>{dateObj.getDate()}</b>
+                          <span>{dateObj.toLocaleDateString('en-US', { month: 'short' })}</span>
+                        </div>
+                        <div className="dt-group-info">
+                          <div className="dt-group-title">
+                            <strong>{group.subject}</strong>
+                            {isToday && <i className="dt-chip today">Today</i>}
+                            {isOverdue && <i className="dt-chip overdue">Overdue</i>}
+                            {done === total && <i className="dt-chip done">Done ✓</i>}
+                          </div>
+                          <small>{dateObj.toLocaleDateString('en-US', { weekday: 'long' })} · {done}/{total} done</small>
                         </div>
                       </div>
-                    )}
 
-                    <div className="new-task-actions">
-                      <button
-                        type="submit"
-                        className="new-task-save"
-                        disabled={!(additionalTaskDate && newAdditionalTaskSubject.trim() && (additionalTaskDrafts.length > 0 || additionalTaskText.trim()))}
-                      >
-                        Save All Tasks
-                      </button>
-                      <button
-                        type="button"
-                        className="new-task-cancel"
-                        onClick={() => {
-                          setShowAdditionalTaskForm(false)
-                          setAdditionalTaskText('')
-                          setAdditionalTaskDrafts([])
-                          setNewAdditionalTaskSubject('')
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
+                      <div className="dt-mini-track dt-board-track"><div style={{ width: `${percent}%` }} /></div>
 
-                <div className="dt-tabs">
-                  <button type="button" className={!showAllAdditionalTasks ? 'active' : ''} onClick={() => setShowAllAdditionalTasks(false)}>Today</button>
-                  <button type="button" className={showAllAdditionalTasks ? 'active' : ''} onClick={() => setShowAllAdditionalTasks(true)}>All dates</button>
-                </div>
-
-                <div className="dt-groups">
-                  {renderTaskGroups({
-                    groups: visibleAdditionalTaskGroups,
-                    type: 'additional',
-                    expandedMap: expandedAdditionalTaskGroups,
-                    setExpandedMap: setExpandedAdditionalTaskGroups,
-                    editing: editingAdditionalGroup,
-                    setEditing: setEditingAdditionalGroup,
-                    onToggle: toggleAdditionalTask,
-                    onDelete: deleteAdditionalTask,
-                    emptyText: showAllAdditionalTasks ? 'No additional tasks yet.' : 'No additional tasks for today.',
-                  })}
-                </div>
-              </div>
+                      <ul className="dt-board-list">
+                        {group.tasks.map(task => (
+                          <li className={`dt-task${task.done ? ' done' : ''}`} key={task.id}>
+                            <label>
+                              <input type="checkbox" checked={task.done} onChange={() => toggleTask(task.id)} />
+                              <span>{task.title}</span>
+                            </label>
+                            <div className="dt-more-wrap">
+                              <button
+                                type="button"
+                                className="dt-more-btn"
+                                aria-label={`More options for ${task.title}`}
+                                aria-expanded={openTaskMenu === task.id}
+                                onClick={() => setOpenTaskMenu(openTaskMenu === task.id ? null : task.id)}
+                              >
+                                ⋮
+                              </button>
+                              {openTaskMenu === task.id && (
+                                <div className="dt-more-menu">
+                                  {!task.done && (
+                                    <button
+                                      type="button"
+                                      className="dt-menu-complete"
+                                      onClick={() => {
+                                        completeTask(task.id)
+                                        setOpenTaskMenu(null)
+                                      }}
+                                    >
+                                      ✓ Complete
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="dt-menu-delete"
+                                    onClick={() => {
+                                      deleteTask(task.id)
+                                      setOpenTaskMenu(null)
+                                    }}
+                                  >
+                                    🗑 Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  )
+                })
+              )}
             </div>
 
             <button
@@ -2224,63 +2181,187 @@ function App() {
           </section>
         )}
 
-        {/* STUDY CENTRE PAGE */}
-        {activePage === 'Study Centre' && (
+        {/* STUDY PLAN PAGE */}
+        {activePage === 'Study Plan' && (
           <section className="study-page">
-            <div className="study-tools-grid">
-              <div className="study-tool-card">
-                <div className="study-tool-icon">📅</div>
-                <div className="study-tool-copy">
-                  <h3>Weekly Timetable</h3>
-                  <p>Plan subjects by day and time. Your schedule repeats every week.</p>
+            <div className="sp-mode-cards">
+              <button
+                type="button"
+                className={`glass-card sp-mode-card${timetableView === 'daily' ? ' active' : ''}`}
+                onClick={() => {
+                  setTimetableView('daily')
+                  setSelectedTimetableDay(todayWeekday)
+                  setShowTimetableForm(false)
+                }}
+              >
+                <span className="sp-mode-icon" aria-hidden="true">📅</span>
+                <div>
+                  <strong>Today&apos;s Plan</strong>
+                  <small>{todayWeekday} · View &amp; build today&apos;s 24h plan</small>
                 </div>
-                <button type="button" className="study-tool-button" onClick={() => { setTimetableView('weekly'); document.getElementById('weekly-timetable')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
-                  View Timetable
-                </button>
-              </div>
+              </button>
+
+              <button
+                type="button"
+                className={`glass-card sp-mode-card${timetableView === 'weekly' ? ' active' : ''}`}
+                onClick={() => {
+                  setTimetableView('weekly')
+                  setShowTimetableForm(false)
+                }}
+              >
+                <span className="sp-mode-icon" aria-hidden="true">🗓️</span>
+                <div>
+                  <strong>Weekly Schedule</strong>
+                  <small>Full 7-day 24h routine</small>
+                </div>
+              </button>
             </div>
 
             <section className="tt-panel" id="weekly-timetable">
               <div className="tt-header">
                 <div>
-                  <span className="tt-eyebrow">PLAN YOUR WEEK</span>
-                  <h2>My Study Timetable</h2>
-                  <p>Your routine repeats automatically every week.</p>
+                  <span className="tt-eyebrow">{timetableView === 'daily' ? "TODAY'S 24-HOUR PLAN" : 'WEEKLY 24-HOUR SCHEDULE'}</span>
+                  <h2>{timetableView === 'daily' ? `${todayWeekday}'s Plan` : 'Weekly Schedule'}</h2>
+                  <p>{timetableView === 'daily' ? 'Only today’s study slots are shown here.' : 'Plan your routine across the whole week.'}</p>
                 </div>
                 <div className="tt-header-right">
-                  <div className="tt-summary"><small>Planned per week</small><strong>{timetable.length ? formatDuration(ttTotalMinutes) : '0h'}</strong></div>
-                  <button type="button" className="tt-add-btn" onClick={() => { setEditingTimetableId(null); setTimetableDraft({ day: selectedTimetableDay, subject: '', start: '09:00', end: '10:00', color: '#2563eb', note: '' }); setShowTimetableForm(value => !value); scrollToTimetableForm() }}>{showTimetableForm ? '× Close' : '+ Add Time Slot'}</button>
+                  <div className="tt-summary">
+                    <small>{timetableView === 'daily' ? 'Planned today' : 'Planned per week'}</small>
+                    <strong>
+                      {timetableView === 'daily'
+                        ? formatDuration(timetable.filter(s => s.day === todayWeekday).reduce((sum, s) => sum + (toMinutes(s.end) - toMinutes(s.start)), 0))
+                        : (timetable.length ? formatDuration(ttTotalMinutes) : '0h')}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="tt-add-btn"
+                    onClick={() => {
+                      setEditingTimetableId(null)
+                      setTimetableDraft({
+                        day: timetableView === 'daily' ? todayWeekday : selectedTimetableDay,
+                        subject: '',
+                        start: '09:00',
+                        end: '10:00',
+                        color: '#2563eb',
+                        note: '',
+                      })
+                      setShowTimetableForm(value => !value)
+                      scrollToTimetableForm()
+                    }}
+                  >
+                    {showTimetableForm ? '× Close' : timetableView === 'daily' ? "+ Make Today's Plan" : '+ Make Weekly Slot'}
+                  </button>
                 </div>
               </div>
 
               {showTimetableForm && (
                 <form className="tt-form" id="tt-form" onSubmit={saveTimetableSlot}>
-                  <div className="tt-form-title">{editingTimetableId ? 'Edit study slot' : 'Create a study slot'}</div>
-                  <label>Day<select value={timetableDraft.day} onChange={e => setTimetableDraft(prev => ({ ...prev, day: e.target.value }))}>{weekdays.map(day => <option key={day.value} value={day.value}>{day.value}</option>)}</select></label>
-                  <label>Subject<input value={timetableDraft.subject} onChange={e => setTimetableDraft(prev => ({ ...prev, subject: e.target.value }))} placeholder="e.g. Mathematics" required /></label>
-                  <label>From<input type="time" value={timetableDraft.start} onChange={e => setTimetableDraft(prev => ({ ...prev, start: e.target.value }))} required /></label>
-                  <label>To<input type="time" value={timetableDraft.end} onChange={e => setTimetableDraft(prev => ({ ...prev, end: e.target.value }))} required /></label>
+                  <div className="tt-form-title">
+                    {editingTimetableId
+                      ? 'Edit study slot'
+                      : timetableView === 'daily'
+                        ? `Add to ${todayWeekday}'s Plan`
+                        : 'Add Weekly Study Slot'}
+                  </div>
+
+                  {timetableView === 'weekly' && (
+                    <label>
+                      Day
+                      <select value={timetableDraft.day} onChange={e => setTimetableDraft(prev => ({ ...prev, day: e.target.value }))}>
+                        {weekdays.map(day => <option key={day.value} value={day.value}>{day.value}</option>)}
+                      </select>
+                    </label>
+                  )}
+
+                  <label>
+                    Subject
+                    <input value={timetableDraft.subject} onChange={e => setTimetableDraft(prev => ({ ...prev, subject: e.target.value }))} placeholder="e.g. Mathematics" required />
+                  </label>
+
+                  <ClockTimePicker
+                    label="Start Time"
+                    value={timetableDraft.start}
+                    onChange={nextStart => setTimetableDraft(prev => ({ ...prev, start: nextStart }))}
+                  />
+
+                  <ClockTimePicker
+                    label="End Time"
+                    value={timetableDraft.end}
+                    onChange={nextEnd => setTimetableDraft(prev => ({ ...prev, end: nextEnd }))}
+                  />
+
                   <label>Colour<input className="tt-color-input" type="color" value={timetableDraft.color} onChange={e => setTimetableDraft(prev => ({ ...prev, color: e.target.value }))} /></label>
                   <label className="tt-note-field">Notes (optional)<input value={timetableDraft.note} onChange={e => setTimetableDraft(prev => ({ ...prev, note: e.target.value }))} placeholder="Chapter, topic or reminder" /></label>
                   {timetableDraft.end <= timetableDraft.start && <p className="tt-warning">End time must be later than start time.</p>}
                   <div className="tt-form-actions">
-                    <button type="submit" className="tt-save" disabled={!timetableDraft.subject.trim() || timetableDraft.end <= timetableDraft.start}>{editingTimetableId ? 'Save Changes' : 'Add to Timetable'}</button>
+                    <button type="submit" className="tt-save" disabled={!timetableDraft.subject.trim() || timetableDraft.end <= timetableDraft.start}>
+                      {editingTimetableId ? 'Save Changes' : 'Save Slot'}
+                    </button>
                     <button type="button" className="tt-cancel" onClick={() => { setShowTimetableForm(false); setEditingTimetableId(null) }}>Cancel</button>
                   </div>
                 </form>
               )}
 
-              <div className="tt-view-switch">
-                <button type="button" className={timetableView === 'weekly' ? 'active' : ''} onClick={() => setTimetableView('weekly')}>Weekly View</button>
-                <button type="button" className={timetableView === 'daily' ? 'active' : ''} onClick={() => setTimetableView('daily')}>Daily View</button>
-              </div>
-
-              {timetable.length === 0 && (
-                <div className="tt-empty-hint">
-                  <span>🗓️</span>
-                  <div><strong>Your timetable is empty</strong><p>Tap “+ Add Time Slot” to place your first study session.</p></div>
-                </div>
-              )}
+              {timetableView === 'daily' && (() => {
+                const daySlots = timetable.filter(slot => slot.day === todayWeekday).sort((a, b) => a.start.localeCompare(b.start))
+                return (
+                  <div className="tt-day-view">
+                    <div className="tt-24h-list">
+                      {ttHours.map(hour => {
+                        const hourStart = `${String(hour).padStart(2, '0')}:00`
+                        const nextHour = `${String((hour + 1) % 24).padStart(2, '0')}:00`
+                        const endHourForForm = hour === 23 ? '23:55' : nextHour
+                        const hourSlots = daySlots.filter(slot => Math.floor(toMinutes(slot.start) / 60) === hour)
+                        return (
+                          <div className={`tt-24h-row${hourSlots.length ? ' has-slot' : ''}`} key={hour}>
+                            <div className="tt-24h-label">{formatHourLabel(hour)}</div>
+                            <div className="tt-24h-content">
+                              {hourSlots.length > 0 ? (
+                                hourSlots.map(slot => (
+                                  <article className="tt-day-card tt-24h-card" key={slot.id} style={{ borderLeftColor: slot.color, background: `${slot.color}18` }}>
+                                    <div>
+                                      <strong>{slot.subject}</strong>
+                                      <small style={{ color: slot.color }}>
+                                        {formatSlotTime(slot.start)} – {formatSlotTime(slot.end)} ({formatDuration(toMinutes(slot.end) - toMinutes(slot.start))})
+                                      </small>
+                                      {slot.note && <p>{slot.note}</p>}
+                                    </div>
+                                    <div className="tt-day-actions">
+                                      <button type="button" onClick={() => { editTimetableSlot(slot); scrollToTimetableForm() }}>Edit</button>
+                                      <button type="button" onClick={() => deleteTimetableSlot(slot.id)}>Delete</button>
+                                    </div>
+                                  </article>
+                                ))
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="tt-24h-empty"
+                                  onClick={() => {
+                                    setEditingTimetableId(null)
+                                    setTimetableDraft({
+                                      day: todayWeekday,
+                                      subject: '',
+                                      start: hourStart,
+                                      end: endHourForForm,
+                                      color: '#2563eb',
+                                      note: '',
+                                    })
+                                    setShowTimetableForm(true)
+                                    scrollToTimetableForm()
+                                  }}
+                                >
+                                  + Add slot for {formatHourLabel(hour)}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
 
               {timetableView === 'weekly' && (
                 <div className="tt-scroll">
@@ -2330,44 +2411,6 @@ function App() {
                   </div>
                 </div>
               )}
-
-              {timetableView === 'daily' && (() => {
-                const daySlots = timetable.filter(slot => slot.day === selectedTimetableDay).sort((a, b) => a.start.localeCompare(b.start))
-                const dayMinutes = daySlots.reduce((sum, slot) => sum + (toMinutes(slot.end) - toMinutes(slot.start)), 0)
-                return (
-                  <div className="tt-day-view">
-                    <div className="tt-day-tabs">
-                      {weekdays.map(day => (
-                        <button type="button" key={day.value} className={selectedTimetableDay === day.value ? 'active' : ''} onClick={() => setSelectedTimetableDay(day.value)}>
-                          {day.short}{day.value === todayWeekday && <i />}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="tt-day-summary">
-                      <h3>{selectedTimetableDay}</h3>
-                      <span>{daySlots.length} {daySlots.length === 1 ? 'session' : 'sessions'} · {daySlots.length ? formatDuration(dayMinutes) : '0h'}</span>
-                    </div>
-                    {daySlots.length === 0 ? (
-                      <div className="tt-day-empty">No study sessions planned for {selectedTimetableDay}.</div>
-                    ) : daySlots.map(slot => (
-                      <div className="tt-day-row" key={slot.id}>
-                        <div className="tt-day-time"><b>{formatSlotTime(slot.start)}</b><span>{formatSlotTime(slot.end)}</span></div>
-                        <article className="tt-day-card" style={{ borderLeftColor: slot.color, background: `${slot.color}18` }}>
-                          <div>
-                            <strong>{slot.subject}</strong>
-                            <small style={{ color: slot.color }}>{formatDuration(toMinutes(slot.end) - toMinutes(slot.start))}</small>
-                            {slot.note && <p>{slot.note}</p>}
-                          </div>
-                          <div className="tt-day-actions">
-                            <button type="button" onClick={() => { editTimetableSlot(slot); scrollToTimetableForm() }}>Edit</button>
-                            <button type="button" onClick={() => deleteTimetableSlot(slot.id)}>Delete</button>
-                          </div>
-                        </article>
-                      </div>
-                    ))}
-                  </div>
-                )
-              })()}
             </section>
           </section>
         )}
@@ -2497,7 +2540,7 @@ function App() {
               </div>
             </div>
 
-            <p className="pg-note">Progress is calculated from Daily Tasks only. Additional Tasks are not included. Days without tasks show no percentage.</p>
+            <p className="pg-note">Progress is calculated from your Daily Tasks. Days without tasks show no percentage.</p>
           </section>
         )}
 
