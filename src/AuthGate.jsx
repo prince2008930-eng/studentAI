@@ -12,10 +12,42 @@ const USER_DATA_KEYS = [
   'studentai_calc_history_v1',
   'studentai_weekly_timetable_v1',
   'studentai_ai_chat_v1',
-  'studentai_ai_config_v1',
   'studentai_reminders_v1',
   'studentai_maths_quiz_best_v1',
 ]
+
+async function callCloudAccount(payload) {
+  try {
+    const res = await fetch('/api/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (res.status === 404 || res.status === 503) return { unavailable: true, status: res.status }
+    const data = await res.json().catch(() => ({}))
+    return { ...data, status: res.status, ok: res.ok }
+  } catch {
+    return { unavailable: true }
+  }
+}
+
+function encodeSyncCode(obj) {
+  const json = JSON.stringify(obj)
+  const bytes = new TextEncoder().encode(json)
+  let bin = ''
+  bytes.forEach(b => { bin += String.fromCharCode(b) })
+  return `SAI1:${btoa(bin)}`
+}
+
+function decodeSyncCode(raw) {
+  const trimmed = (raw || '').trim()
+  if (trimmed.startsWith('SAI1:')) {
+    const bin = atob(trimmed.slice(5))
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0))
+    return JSON.parse(new TextDecoder().decode(bytes))
+  }
+  return JSON.parse(trimmed)
+}
 
 function readAccounts() {
   try {
@@ -152,6 +184,8 @@ export default function AuthGate() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [restoreOpen, setRestoreOpen] = useState(false)
+  const [syncCodeInput, setSyncCodeInput] = useState('')
 
   useEffect(() => {
     if (activeUser) return
@@ -225,6 +259,14 @@ export default function AuthGate() {
       writeSessionId(newUser.id)
       setAccounts(updatedAccounts)
       setActiveUserId(newUser.id)
+
+      // Best-effort cloud sync if Vercel KV is configured
+      callCloudAccount({
+        action: 'signup',
+        account: newUser,
+        workspace: snapshotCurrentWorkspace(),
+      })
+
       setFullName('')
       setIdentifier('')
       setStudyGoal('')
@@ -246,23 +288,42 @@ export default function AuthGate() {
       return
     }
 
-    const found = accounts.find(acc => acc.identifier === normalizedId)
-    if (!found) {
-      setError('No account found with that email or username.')
-      return
-    }
-
     setBusy(true)
     setError('')
     try {
-      const checkHash = await hashPassword(password, found.salt)
-      if (checkHash !== found.passwordHash) {
+      let targetUser = accounts.find(acc => acc.identifier === normalizedId) || null
+      let cloudWorkspace = null
+
+      if (!targetUser) {
+        const cloudRes = await callCloudAccount({ action: 'login', identifier: normalizedId })
+        if (cloudRes.ok && cloudRes.account) {
+          targetUser = cloudRes.account
+          cloudWorkspace = cloudRes.workspace || {}
+        } else if (cloudRes.status === 404 && !cloudRes.unavailable) {
+          setError('No account found with that email or username.')
+          return
+        } else {
+          setError('Is device par yeh account save nahi hai. Doosre device par login karne ke liye niche "Restore from Sync Code" use karein.')
+          return
+        }
+      }
+
+      const checkHash = await hashPassword(password, targetUser.salt)
+      if (checkHash !== targetUser.passwordHash) {
         setError('Incorrect password. Please try again.')
         return
       }
-      loadUserWorkspace(found.id)
-      writeSessionId(found.id)
-      setActiveUserId(found.id)
+
+      if (cloudWorkspace) {
+        localStorage.setItem(`${WORKSPACE_PREFIX}${targetUser.id}`, JSON.stringify(cloudWorkspace))
+        const merged = [targetUser, ...accounts.filter(a => a.id !== targetUser.id)]
+        writeAccounts(merged)
+        setAccounts(merged)
+      }
+
+      loadUserWorkspace(targetUser.id)
+      writeSessionId(targetUser.id)
+      setActiveUserId(targetUser.id)
       setPassword('')
       setConfirmPassword('')
     } catch {
@@ -275,6 +336,12 @@ export default function AuthGate() {
   function handleLogout() {
     if (activeUser) {
       saveUserWorkspace(activeUser.id)
+      callCloudAccount({
+        action: 'sync',
+        userId: activeUser.id,
+        account: activeUser,
+        workspace: snapshotCurrentWorkspace(),
+      })
     }
     clearCurrentWorkspace()
     writeSessionId('')
@@ -285,6 +352,62 @@ export default function AuthGate() {
     if (window.history.replaceState) {
       window.history.replaceState({ page: 'Dashboard' }, '')
     }
+  }
+
+  function handleExportSyncCode() {
+    if (!activeUser) return ''
+    saveUserWorkspace(activeUser.id)
+    const workspace = snapshotCurrentWorkspace()
+    callCloudAccount({
+      action: 'sync',
+      userId: activeUser.id,
+      account: activeUser,
+      workspace,
+    })
+    return encodeSyncCode({ v: 1, account: activeUser, workspace })
+  }
+
+  function applyRestoredPayload(payload) {
+    if (!payload || !payload.account || !payload.account.id) {
+      throw new Error('Invalid sync code or backup file.')
+    }
+    const { account, workspace = {} } = payload
+    localStorage.setItem(`${WORKSPACE_PREFIX}${account.id}`, JSON.stringify(workspace))
+    const merged = [account, ...accounts.filter(a => a.id !== account.id && a.identifier !== account.identifier)]
+    writeAccounts(merged)
+    setAccounts(merged)
+    loadUserWorkspace(account.id)
+    writeSessionId(account.id)
+    setActiveUserId(account.id)
+    setSyncCodeInput('')
+    setRestoreOpen(false)
+    setError('')
+  }
+
+  function handleRestoreSyncCode(e) {
+    e.preventDefault()
+    try {
+      const payload = decodeSyncCode(syncCodeInput)
+      applyRestoredPayload(payload)
+    } catch {
+      setError('Invalid Sync Code. Please paste the full code copied from your other device.')
+    }
+  }
+
+  function handleRestoreFile(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      try {
+        const payload = decodeSyncCode(String(reader.result || ''))
+        applyRestoredPayload(payload)
+      } catch {
+        setError('Invalid backup file.')
+      }
+    }
+    reader.readAsText(file)
+    e.target.value = ''
   }
 
   function handleUpdateProfile({ name, goal }) {
@@ -307,6 +430,7 @@ export default function AuthGate() {
         currentUser={activeUser}
         onLogout={handleLogout}
         onUpdateProfile={handleUpdateProfile}
+        onExportSyncCode={handleExportSyncCode}
       />
     )
   }
@@ -478,6 +602,36 @@ export default function AuthGate() {
             </>
           )}
         </p>
+
+        <div className="auth-sync-box">
+          <button
+            type="button"
+            className="auth-sync-toggle"
+            onClick={() => { setRestoreOpen(v => !v); setError('') }}
+          >
+            {restoreOpen ? 'Hide Device Transfer' : '📱 Doosre device se account layein (Sync Code / Backup)'}
+          </button>
+
+          {restoreOpen && (
+            <form className="auth-sync-form" onSubmit={handleRestoreSyncCode}>
+              <textarea
+                rows={3}
+                value={syncCodeInput}
+                onChange={e => setSyncCodeInput(e.target.value)}
+                placeholder="Paste Sync Code (SAI1:...) from your other device..."
+              />
+              <div className="auth-sync-actions">
+                <button type="submit" className="auth-submit-btn" disabled={!syncCodeInput.trim()}>
+                  Restore &amp; Log In
+                </button>
+                <label className="auth-file-btn">
+                  Upload Backup File
+                  <input type="file" accept=".studentai,.txt,.json" hidden onChange={handleRestoreFile} />
+                </label>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   )

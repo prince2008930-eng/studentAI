@@ -406,6 +406,28 @@ function generateLocalReply(prompt, ctx, { studyStreak }) {
   return `Abhi AI **Smart Local Mode** me chal raha hai — isme main aapke **Tasks, Study Plan, Reminders, Streak, aur Basic Maths** ke baare me bata sakta hoon, ya *"Add task Physics ch 3"* bolkar task add kar sakta hoon.\n\nFull ChatGPT-style doubt solving & automatic timetable creation ke liye upar **⚙️ Connect AI Key** me apni Gemini ya OpenAI key daalein.`
 }
 
+async function callServerProxyAPI({ model, systemPrompt, history, userMessage }) {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: model || 'gemini-3.5-flash-lite',
+      systemPrompt,
+      history,
+      userMessage,
+      tools: TOOL_DECLARATIONS,
+    }),
+  })
+  if (res.status === 404 || res.status === 503) {
+    return { unavailable: true }
+  }
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data?.error || `Server AI error (${res.status})`)
+  }
+  return { text: data.text || '', functionCalls: data.functionCalls || [], unavailable: false }
+}
+
 async function callGeminiAPI({ apiKey, model, systemPrompt, history, userMessage }) {
   const selectedModel = !model || model === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : model
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`
@@ -651,7 +673,10 @@ export default function AIAssistantPage({
     [tasks, timetable, studyTotalSeconds, studyStreak, todayString, todayWeekday]
   )
 
-  const hasApiKey = Boolean(config.apiKey && config.apiKey.trim())
+  const envGeminiKey = import.meta.env.VITE_GEMINI_API_KEY || ''
+  const effectiveKey = (config.apiKey && config.apiKey.trim()) || envGeminiKey
+  const hasCustomKey = Boolean(config.apiKey && config.apiKey.trim())
+  const [serverAvailable, setServerAvailable] = useState(true)
 
   const handleCopy = useCallback(msg => {
     navigator.clipboard?.writeText(msg.content).then(() => {
@@ -691,32 +716,48 @@ export default function AIAssistantPage({
       let replyText = ''
       let actionsPerformed = []
 
-      if (hasApiKey) {
-        const systemPrompt =
-          `You are StudentAI, a helpful personal study tutor and agentic assistant inside the StudentAI app.\n` +
-          `You can BOTH answer doubts clearly AND directly perform app actions using the provided tools (add_tasks, complete_task, delete_task, add_timetable_slots, clear_timetable_day, add_reminder, navigate).\n` +
-          `Whenever the user asks to add/complete/delete a task, make/update a timetable, set a reminder, or open a page, ALWAYS call the corresponding tool immediately.\n` +
-          `Respond in the same language style the student uses (English or Hinglish).\n` +
-          `Today's date is ${todayString} (${todayWeekday}).\n\n` +
-          `STUDENT'S LIVE APP DATA:\n` +
-          studentContext.summaryText
+      const systemPrompt =
+        `You are StudentAI, a helpful personal study tutor and agentic assistant inside the StudentAI app.\n` +
+        `You can BOTH answer doubts clearly AND directly perform app actions using the provided tools (add_tasks, complete_task, delete_task, add_timetable_slots, clear_timetable_day, add_reminder, navigate).\n` +
+        `Whenever the user asks to add/complete/delete a task, make/update a timetable, set a reminder, or open a page, ALWAYS call the corresponding tool immediately.\n` +
+        `Respond in the same language style the student uses (English or Hinglish).\n` +
+        `Today's date is ${todayString} (${todayWeekday}).\n\n` +
+        `STUDENT'S LIVE APP DATA:\n` +
+        studentContext.summaryText
 
-        const result = config.provider === 'openai'
+      let result = null
+
+      if (effectiveKey) {
+        result = config.provider === 'openai' && hasCustomKey
           ? await callOpenAIAPI({
-            apiKey: config.apiKey.trim(),
+            apiKey: effectiveKey,
             model: config.model || 'gpt-4o-mini',
             systemPrompt,
             history: historyBefore,
             userMessage: text,
           })
           : await callGeminiAPI({
-            apiKey: config.apiKey.trim(),
+            apiKey: effectiveKey,
             model: config.model || 'gemini-3.5-flash-lite',
             systemPrompt,
             history: historyBefore,
             userMessage: text,
           })
+      } else if (serverAvailable) {
+        const proxyRes = await callServerProxyAPI({
+          model: config.model || 'gemini-3.5-flash-lite',
+          systemPrompt,
+          history: historyBefore,
+          userMessage: text,
+        })
+        if (proxyRes.unavailable) {
+          setServerAvailable(false)
+        } else {
+          result = proxyRes
+        }
+      }
 
+      if (result) {
         const toolActions = executeFunctionCalls(result.functionCalls, handlers, defaults)
         const parsedText = parseAndExecuteTextActions(result.text, handlers, defaults)
 
@@ -761,8 +802,8 @@ export default function AIAssistantPage({
             <span className="ai-chat-avatar" aria-hidden="true">✨</span>
             <div>
               <strong>StudentAI Assistant</strong>
-              <small className={hasApiKey ? 'connected' : ''}>
-                <i /> {hasApiKey ? `${config.provider === 'openai' ? 'OpenAI' : 'Gemini'} Connected · Live Context` : 'Smart Local Mode · Live Context'}
+              <small className={effectiveKey || serverAvailable ? 'connected' : ''}>
+                <i /> {hasCustomKey ? `${config.provider === 'openai' ? 'OpenAI' : 'Gemini'} Connected · Live Context` : (envGeminiKey || serverAvailable) ? 'StudentAI Cloud · Live Context' : 'Smart Local Mode · Live Context'}
               </small>
             </div>
           </div>
@@ -770,10 +811,11 @@ export default function AIAssistantPage({
           <div className="ai-chat-actions">
             <button
               type="button"
-              className={`nt-quick-chip${hasApiKey ? ' active' : ''}`}
+              className={`nt-quick-chip${hasCustomKey ? ' active' : ''}`}
               onClick={() => setShowSettings(v => !v)}
+              title="Optional: Use your own API key"
             >
-              ⚙️ {hasApiKey ? 'AI Settings' : 'Connect AI Key'}
+              ⚙️ {hasCustomKey ? 'Custom Key' : 'Settings'}
             </button>
             {messages.length > 0 && (
               <button

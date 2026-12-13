@@ -493,12 +493,13 @@ const CALC_PAD_KEYS = [
   { label: '0', value: '0', kind: 'digit', style: 'wide' }, { label: '.', value: '.', kind: 'digit' }, { label: '=', action: 'equals', style: 'equals' },
 ]
 
-function App({ currentUser = null, onLogout = null, onUpdateProfile = null }) {
+function App({ currentUser = null, onLogout = null, onUpdateProfile = null, onExportSyncCode = null }) {
   const displayName = (currentUser?.name || 'Student').trim() || 'Student'
   const firstName = displayName.split(/\s+/)[0] || 'Student'
   const userInitial = displayName.charAt(0).toUpperCase() || 'S'
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [syncCopied, setSyncCopied] = useState(false)
   const [editingProfile, setEditingProfile] = useState(false)
   const [profileNameDraft, setProfileNameDraft] = useState(displayName)
   const [profileGoalDraft, setProfileGoalDraft] = useState(currentUser?.goal || '')
@@ -1459,6 +1460,44 @@ function App({ currentUser = null, onLogout = null, onUpdateProfile = null }) {
                           <button type="button" className="profile-action-btn" onClick={() => setEditingProfile(true)}>
                             Edit Profile
                           </button>
+                        )}
+                        {onExportSyncCode && (
+                          <>
+                            <button
+                              type="button"
+                              className="profile-action-btn"
+                              onClick={() => {
+                                const code = onExportSyncCode()
+                                if (code && navigator.clipboard) {
+                                  navigator.clipboard.writeText(code).then(() => {
+                                    setSyncCopied(true)
+                                    setTimeout(() => setSyncCopied(false), 2000)
+                                  }).catch(() => { /* ignore */ })
+                                }
+                              }}
+                            >
+                              {syncCopied ? '✓ Sync Code Copied!' : '📋 Copy Device Sync Code'}
+                            </button>
+                            <button
+                              type="button"
+                              className="profile-action-btn"
+                              onClick={() => {
+                                const code = onExportSyncCode()
+                                if (!code) return
+                                const blob = new Blob([code], { type: 'text/plain' })
+                                const url = URL.createObjectURL(blob)
+                                const a = document.createElement('a')
+                                a.href = url
+                                a.download = `${firstName.toLowerCase()}-backup.studentai`
+                                document.body.appendChild(a)
+                                a.click()
+                                a.remove()
+                                URL.revokeObjectURL(url)
+                              }}
+                            >
+                              💾 Download Account Backup
+                            </button>
+                          </>
                         )}
                         {onLogout && (
                           <button

@@ -569,7 +569,6 @@ footer { padding: 36px 10px 0; text-align: center; color: var(--sa-text-3); font
   position: relative; display: flex; align-items: center; gap: 11px; padding: 11px 14px; min-width: 0;
   background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 16px;
   box-shadow: var(--sa-shadow), inset 0 1px 0 var(--sa-highlight);
-  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
   transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
 }
 .dt-stat:hover { transform: translateY(-2px); border-color: var(--sa-border-strong); }
@@ -938,7 +937,6 @@ body { background: var(--sa-bg); }
     radial-gradient(620px 420px at 14% 10%, var(--blob-1), transparent 65%),
     radial-gradient(720px 520px at 88% 8%, var(--blob-2), transparent 65%),
     radial-gradient(820px 620px at 62% 108%, var(--blob-3), transparent 65%);
-  animation: sa-drift 26s ease-in-out infinite alternate;
 }
 .app::after {
   content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
@@ -967,7 +965,6 @@ body { background: var(--sa-bg); }
 .timer-card {
   background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 24px;
   box-shadow: var(--sa-shadow), inset 0 1px 0 var(--sa-highlight);
-  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
 }
 .dash-stat, .pg-stat { border-radius: 20px; transition: transform 0.18s, border-color 0.18s; }
 .dash-stat:hover, .pg-stat:hover { transform: translateY(-3px); border-color: var(--sa-border-strong); }
@@ -982,8 +979,8 @@ body { background: var(--sa-bg); }
 /* ---------- floating glass sidebar ---------- */
 .side {
   top: 16px; left: 16px; bottom: 16px; width: 240px; padding: 20px 14px 16px; border-radius: 28px;
-  background: var(--sa-surface); border: 1px solid var(--sa-border);
-  box-shadow: var(--sa-shadow), inset 0 1px 0 var(--sa-highlight); -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%);
+  background: var(--sa-pop); border: 1px solid var(--sa-border);
+  box-shadow: var(--sa-shadow), inset 0 1px 0 var(--sa-highlight);
 }
 .side-brand strong { font-size: 18px; font-weight: 800; }
 .logo-mark { background: var(--sa-grad); color: #fff; box-shadow: 0 12px 26px -8px var(--sa-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
@@ -1791,6 +1788,32 @@ body { background: var(--sa-bg); }
   .ai-settings-grid, .ai-suggestions { grid-template-columns: minmax(0, 1fr); }
   .ai-msg-bubble { max-width: 88%; }
 }
+
+/* =====================================================
+   CROSS-DEVICE ACCOUNT TRANSFER (SYNC CODE / FILE)
+   ===================================================== */
+.auth-sync-box {
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--sa-border);
+  display: grid; gap: 10px;
+}
+.auth-sync-toggle {
+  padding: 8px 12px; border: 1px dashed var(--sa-border-strong); border-radius: 12px;
+  background: var(--sa-surface-2); color: var(--sa-accent-text); font-size: 12.5px; font-weight: 700;
+}
+.auth-sync-toggle:hover { border-color: var(--sa-accent); background: var(--sa-accent-soft); }
+.auth-sync-form { display: grid; gap: 10px; }
+.auth-sync-form textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--sa-border-strong); border-radius: 12px;
+  background: var(--sa-surface-2); color: var(--sa-text); font-size: 12px; resize: vertical; outline: none;
+}
+.auth-sync-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.auth-sync-actions .auth-submit-btn { flex: 1; min-width: 140px; }
+.auth-file-btn {
+  padding: 11px 14px; border: 1px solid var(--sa-border-strong); border-radius: 12px;
+  background: var(--sa-surface-2); color: var(--sa-text); font-size: 12.5px; font-weight: 700;
+  cursor: pointer; text-align: center;
+}
+.auth-file-btn:hover { border-color: var(--sa-accent); }
 
 /* =====================================================
    AUTH SCREEN (Login / Create Account)
