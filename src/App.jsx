@@ -3,6 +3,7 @@ import './App.css'
 import MathsQuizPage from './MathsQuizPage'
 import RemindersPage from './RemindersPage'
 import AIAssistantPage from './AIAssistantPage'
+import FriendsPage from './FriendsPage'
 
 const STORAGE_KEY = 'studentai_tasks_v1'
 
@@ -1073,7 +1074,7 @@ function App({ currentUser = null, onLogout = null, onUpdateProfile = null, onEx
     Stopwatch: { title: 'Study Timer & Focus', sub: 'Set your timer and study distraction-free' },
     Quiz: { title: 'Maths Quiz', sub: 'Practice fast mental calculation' },
     Reminders: { title: 'Reminders', sub: 'Manage your exam & assignment alerts' },
-    Friends: { title: 'Friends', sub: 'Study together — coming soon' },
+    Friends: { title: 'Friends & Study Rooms', sub: 'Chat, share progress & study together' },
     'Daily Tasks': { title: 'Daily Tasks', sub: 'Plan, track and finish your tasks' },
     'New Task': { title: 'Add New Task', sub: 'Choose dates, subject and write your tasks' },
     'AI Assistant': { title: 'AI Assistant', sub: 'Your personal study helper' },
@@ -1732,23 +1733,22 @@ function App({ currentUser = null, onLogout = null, onUpdateProfile = null, onEx
           <RemindersPage onBack={() => openPage('Dashboard')} />
         )}
 
-        {/* FRIENDS PLACEHOLDER PAGE */}
+        {/* FRIENDS & STUDY ROOMS PAGE */}
         {activePage === 'Friends' && (
-          <section className="coming-page">
-            <div className="nt-topbar">
-              <button type="button" className="nt-back-btn" onClick={() => openPage('Dashboard')}>
-                ← Back to Dashboard
-              </button>
-            </div>
-            <div className="glass-card coming-card">
-              <span className="coming-emoji" aria-hidden="true">👥</span>
-              <h2>Friends — Coming Soon</h2>
-              <p>Connect with study buddies and share goals here soon.</p>
-              <button type="button" className="hero-btn primary" onClick={() => openPage('Dashboard')}>
-                Back to Dashboard
-              </button>
-            </div>
-          </section>
+          <FriendsPage
+            onBack={() => openPage('Dashboard')}
+            currentUser={currentUser}
+            studyStreak={studyStreak}
+            studyHoursText={studyHoursText}
+            todayDone={dtTodayDone}
+            todayTotal={dtTodayTasks.length}
+            onStartFocusTimer={() => {
+              switchSwMode('timer')
+              applyTimerPreset(25)
+              setSwRunning(true)
+              openPage('Stopwatch')
+            }}
+          />
         )}
 
         {/* STOPWATCH & FOCUS MODE PAGE */}
