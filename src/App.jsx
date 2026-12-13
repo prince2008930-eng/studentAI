@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import './App.css'
 import MathsQuizPage from './MathsQuizPage'
 import RemindersPage from './RemindersPage'
+import AIAssistantPage from './AIAssistantPage'
 
 const STORAGE_KEY = 'studentai_tasks_v1'
 
@@ -492,7 +493,16 @@ const CALC_PAD_KEYS = [
   { label: '0', value: '0', kind: 'digit', style: 'wide' }, { label: '.', value: '.', kind: 'digit' }, { label: '=', action: 'equals', style: 'equals' },
 ]
 
-function App() {
+function App({ currentUser = null, onLogout = null, onUpdateProfile = null }) {
+  const displayName = (currentUser?.name || 'Student').trim() || 'Student'
+  const firstName = displayName.split(/\s+/)[0] || 'Student'
+  const userInitial = displayName.charAt(0).toUpperCase() || 'S'
+
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [profileNameDraft, setProfileNameDraft] = useState(displayName)
+  const [profileGoalDraft, setProfileGoalDraft] = useState(currentUser?.goal || '')
+
   const [theme, setTheme] = useState(() => {
     try {
       const saved = localStorage.getItem('studentai_theme_v1')
@@ -1058,7 +1068,7 @@ function App() {
 
   const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const pageMeta = {
-    Dashboard: { title: `${greeting}, Student`, sub: todayLong },
+    Dashboard: { title: `${greeting}, ${firstName}`, sub: todayLong },
     Stopwatch: { title: 'Study Timer & Focus', sub: 'Set your timer and study distraction-free' },
     Quiz: { title: 'Maths Quiz', sub: 'Practice fast mental calculation' },
     Reminders: { title: 'Reminders', sub: 'Manage your exam & assignment alerts' },
@@ -1127,6 +1137,7 @@ function App() {
     }
     setActivePage(page)
     setThemeMenuOpen(false)
+    setProfileMenuOpen(false)
     window.scrollTo({ top: 0 })
   }
 
@@ -1178,7 +1189,7 @@ function App() {
           <LogoMark />
           <div>
             <strong>StudentAI</strong>
-            <small>Study planner</small>
+            <small>{currentUser?.goal || 'Study planner'}</small>
           </div>
         </div>
 
@@ -1228,7 +1239,7 @@ function App() {
           <div className="page-header-text">
             <LogoMark className="logo-mark-sm header-logo" />
             <div>
-              <h1>{activePage === 'Dashboard' ? <>{greeting}<span className="greet-name">, Student</span></> : pageMeta[activePage].title}</h1>
+              <h1>{activePage === 'Dashboard' ? <>{greeting}<span className="greet-name">, {firstName}</span></> : pageMeta[activePage].title}</h1>
               <p>{pageMeta[activePage].sub}</p>
             </div>
           </div>
@@ -1385,7 +1396,88 @@ function App() {
               )}
             </div>
 
-            <div className="profile"><span className="avatar">S</span><span className="profile-name">Student</span></div>
+            <div className="profile-wrapper">
+              <button
+                type="button"
+                className="profile"
+                aria-label="Account menu"
+                aria-expanded={profileMenuOpen}
+                onClick={() => {
+                  setProfileNameDraft(displayName)
+                  setProfileGoalDraft(currentUser?.goal || '')
+                  setEditingProfile(false)
+                  setThemeMenuOpen(false)
+                  setProfileMenuOpen(open => !open)
+                }}
+              >
+                <span className="avatar">{userInitial}</span>
+                <span className="profile-name">{firstName}</span>
+              </button>
+
+              {profileMenuOpen && (
+                <>
+                  <div className="popup-backdrop" onClick={() => setProfileMenuOpen(false)} />
+                  <div className="profile-menu">
+                    <div className="profile-menu-head">
+                      <span className="avatar">{userInitial}</span>
+                      <div>
+                        <strong>{displayName}</strong>
+                        <small>{currentUser?.identifier || 'Local workspace'}</small>
+                        {currentUser?.goal && <em>{currentUser.goal}</em>}
+                      </div>
+                    </div>
+
+                    {editingProfile ? (
+                      <form
+                        className="profile-edit-form"
+                        onSubmit={event => {
+                          event.preventDefault()
+                          if (!profileNameDraft.trim()) return
+                          onUpdateProfile?.({ name: profileNameDraft, goal: profileGoalDraft })
+                          setEditingProfile(false)
+                        }}
+                      >
+                        <input
+                          value={profileNameDraft}
+                          onChange={e => setProfileNameDraft(e.target.value)}
+                          placeholder="Full name"
+                          required
+                        />
+                        <input
+                          value={profileGoalDraft}
+                          onChange={e => setProfileGoalDraft(e.target.value)}
+                          placeholder="Class / Exam goal"
+                        />
+                        <div className="profile-edit-actions">
+                          <button type="submit" className="profile-save-btn">Save</button>
+                          <button type="button" className="profile-cancel-btn" onClick={() => setEditingProfile(false)}>Cancel</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="profile-menu-actions">
+                        {onUpdateProfile && (
+                          <button type="button" className="profile-action-btn" onClick={() => setEditingProfile(true)}>
+                            Edit Profile
+                          </button>
+                        )}
+                        {onLogout && (
+                          <button
+                            type="button"
+                            className="profile-action-btn danger"
+                            onClick={() => {
+                              setProfileMenuOpen(false)
+                              onLogout()
+                            }}
+                          >
+                            Log Out / Switch Account
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
@@ -2167,18 +2259,73 @@ function App() {
 
         {/* AI ASSISTANT PAGE */}
         {activePage === 'AI Assistant' && (
-          <section className="ai-page">
-            <div className="ai-card">
-              <span className="ai-orb"><NavIcon name="ai" /></span>
-              <h2>AI Assistant is coming soon</h2>
-              <p>Soon you will be able to ask doubts, get a study plan and summarise your notes right here.</p>
-              <div className="ai-features">
-                <span>💬 Ask a doubt</span>
-                <span>🗓️ Make a study plan</span>
-                <span>📝 Summarise notes</span>
-              </div>
-            </div>
-          </section>
+          <AIAssistantPage
+            tasks={tasks}
+            timetable={timetable}
+            studyTotalSeconds={studyTotalSeconds}
+            studyStreak={studyStreak}
+            todayString={todayString}
+            todayWeekday={todayWeekday}
+            onAddTasks={newItems => {
+              const created = newItems.map((item, idx) => ({
+                id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                title: String(item.title || '').trim(),
+                subject: String(item.subject || 'General').trim() || 'General',
+                done: false,
+                date: item.date || todayString,
+              })).filter(t => t.title)
+              if (created.length) setTasks(prev => [...prev, ...created])
+              return created.length
+            }}
+            onCompleteTaskByTitle={query => {
+              const q = String(query || '').trim().toLowerCase()
+              if (!q) return 0
+              let count = 0
+              setTasks(prev => prev.map(t => {
+                if (!t.done && t.title.toLowerCase().includes(q)) {
+                  count += 1
+                  return { ...t, done: true }
+                }
+                return t
+              }))
+              return count
+            }}
+            onDeleteTaskByTitle={query => {
+              const q = String(query || '').trim().toLowerCase()
+              if (!q) return 0
+              let count = 0
+              setTasks(prev => prev.filter(t => {
+                const match = t.title.toLowerCase().includes(q)
+                if (match) count += 1
+                return !match
+              }))
+              return count
+            }}
+            onAddTimetableSlots={slots => {
+              const validDays = new Set(weekdays.map(w => w.value))
+              const created = slots
+                .filter(s => s && s.subject && s.start && s.end && s.end > s.start)
+                .map((s, idx) => ({
+                  id: `${Date.now()}-tt-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                  day: validDays.has(s.day) ? s.day : todayWeekday,
+                  subject: String(s.subject).trim(),
+                  start: s.start,
+                  end: s.end,
+                  color: /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : '#6366f1',
+                  note: String(s.note || '').trim(),
+                }))
+              if (created.length) setTimetable(prev => [...prev, ...created])
+              return created.length
+            }}
+            onClearTimetableDay={dayName => {
+              const target = dayName || todayWeekday
+              setTimetable(prev => prev.filter(s => s.day !== target))
+              return target
+            }}
+            onNavigate={pageName => {
+              if (pageMeta[pageName]) openPage(pageName)
+            }}
+          />
         )}
 
         {/* STUDY PLAN PAGE */}
